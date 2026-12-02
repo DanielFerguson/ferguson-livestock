@@ -50,7 +50,8 @@ function shown() {
 const viewKey = () => `${shown()}:${announced()}`;
 
 /** Milliseconds until what's coming next opens: the announced date while that is what's showing, else the drop. */
-const countdownLeft = () => (shown() === 'announced' ? Date.parse(snapshot.announced.opens_at) - serverNow() : opensIn());
+const countdownLeft = () =>
+    shown() === 'announced' ? Date.parse(snapshot.announced.opens_at) - serverNow() : opensIn();
 
 /** Keep in step with App\Stock\StockLabel. */
 function stockText(item) {
@@ -70,7 +71,8 @@ function countdown(ms) {
 function nextPollIn() {
     if (document.hidden) return null;
     // Back off from a struggling server, a little longer each time and never all together.
-    if (failures) return Math.max(retryAfter, Math.min(30000, 2000 * 2 ** (failures - 1))) * (0.75 + Math.random() * 0.5);
+    if (failures)
+        return Math.max(retryAfter, Math.min(30000, 2000 * 2 ** (failures - 1))) * (0.75 + Math.random() * 0.5);
     const now = state();
     if (now === 'live' || now === 'sold_out' || (now === 'scheduled' && opensIn() < 120000)) {
         return every * (0.85 + Math.random() * 0.3);
@@ -124,9 +126,11 @@ function render() {
 
     lastView = viewKey();
     const now = shown();
-    for (const el of document.querySelectorAll('[data-drop-show]')) el.hidden = !el.dataset.dropShow.split(' ').includes(now);
+    for (const el of document.querySelectorAll('[data-drop-show]'))
+        el.hidden = !el.dataset.dropShow.split(' ').includes(now);
     for (const el of document.querySelectorAll('[data-drop-announced]')) el.hidden = !announced();
-    for (const el of document.querySelectorAll('[data-drop-stock]')) el.textContent = stockText(snapshot.items?.[el.dataset.dropStock]);
+    for (const el of document.querySelectorAll('[data-drop-stock]'))
+        el.textContent = stockText(snapshot.items?.[el.dataset.dropStock]);
     for (const el of document.querySelectorAll('[data-drop-held]')) el.textContent = snapshot.held;
     tick();
 }
@@ -139,7 +143,7 @@ setInterval(() => {
     if (!snapshot) return;
     if (state() !== lastState) {
         publish(); // the drop just opened on the server's clock
-        poll();
+        void poll();
     } else if (viewKey() !== lastView) {
         render(); // an announced date has just passed
     } else if (['scheduled', 'announced'].includes(shown())) {
@@ -152,4 +156,4 @@ window.addEventListener('online', poll);
 // The order form asks for fresh numbers right after checkout turns someone away.
 window.addEventListener('drop-status-refresh', poll);
 
-if (url) poll();
+if (url) void poll();

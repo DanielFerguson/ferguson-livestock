@@ -1,7 +1,7 @@
 /**
  * OG Image Generator for Ferguson Livestock
  * Uses Satori to convert JSX to SVG, then converts to JPEG
- * 
+ *
  * Run with: npm run og-image [-- <output path>]
  * Writes public/og-image.jpg unless an output path is given (handy for previewing).
  */
@@ -158,7 +158,8 @@ async function generateOGImage() {
                                 left: 0,
                                 right: 0,
                                 bottom: 0,
-                                background: 'linear-gradient(135deg, rgba(26, 46, 26, 0.85) 0%, rgba(74, 103, 65, 0.75) 50%, rgba(26, 46, 26, 0.85) 100%)',
+                                background:
+                                    'linear-gradient(135deg, rgba(26, 46, 26, 0.85) 0%, rgba(74, 103, 65, 0.75) 50%, rgba(26, 46, 26, 0.85) 100%)',
                             },
                         },
                     },
@@ -237,7 +238,8 @@ async function generateOGImage() {
                                             maxWidth: '800px',
                                             marginBottom: '40px',
                                         },
-                                        children: 'Premium beef boxes delivered direct from our family farm in Snake Valley, Victoria',
+                                        children:
+                                            'Premium beef boxes delivered direct from our family farm in Snake Valley, Victoria',
                                     },
                                 },
                                 // Features row
@@ -245,7 +247,12 @@ async function generateOGImage() {
                                     type: 'div',
                                     props: {
                                         style: { display: 'flex', gap: '40px' },
-                                        children: ['Pasture-raised', 'Murray Grey', 'Family farm', 'Local delivery'].map(feature),
+                                        children: [
+                                            'Pasture-raised',
+                                            'Murray Grey',
+                                            'Family farm',
+                                            'Local delivery',
+                                        ].map(feature),
                                     },
                                 },
                             ],
@@ -286,7 +293,7 @@ async function generateOGImage() {
             width: WIDTH,
             height: HEIGHT,
             fonts,
-        }
+        },
     );
 
     console.log('✅ SVG generated');
@@ -305,9 +312,7 @@ async function generateOGImage() {
     console.log('✅ PNG rendered');
 
     // Convert PNG to JPEG using sharp
-    const jpegBuffer = await sharp(pngOutputBuffer)
-        .jpeg({ quality: 90 })
-        .toBuffer();
+    const jpegBuffer = await sharp(pngOutputBuffer).jpeg({ quality: 90 }).toBuffer();
 
     // Save to public folder
     const outputPath = process.argv[2] ?? join(rootDir, 'public/og-image.jpg');
@@ -362,4 +367,3 @@ async function downloadFonts() {
 
 // Run the generator
 generateOGImage().catch(console.error);
-

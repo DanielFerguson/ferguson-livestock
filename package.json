@@ -1,32 +1,48 @@
 {
-    "$schema": "https://www.schemastore.org/package.json",
     "private": true,
     "type": "module",
-    "engines": {
-        "node": ">=24"
-    },
     "scripts": {
         "images": "node scripts/build-images.mjs",
-        "build": "npm run images && vite build",
-        "dev": "npm run images && vite",
-        "og-image": "node scripts/generate-og-image.mjs"
+        "og-image": "node scripts/generate-og-image.mjs",
+        "dev": "concurrently --kill-others --names server,queue,vite --prefix-colors blue,green,magenta \"npm run dev:server\" \"npm run dev:queue\" \"npm run dev:vite\"",
+        "dev:server": "nodemon --watch src --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run\"",
+        "dev:queue": "nodemon --watch src --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run --quiet -- queue:work\"",
+        "dev:vite": "npm run images && vp dev",
+        "build": "npm run images && vp build",
+        "types:check": "tsc --noEmit",
+        "check": "vp check",
+        "check:fix": "vp check --fix"
+    },
+    "dependencies": {
+        "@inertiajs/react": "^3.8.0",
+        "@inertiajs/vite": "^3.8.0",
+        "@tailwindcss/vite": "^4.3.3",
+        "@types/react": "^19.3.0",
+        "@types/react-dom": "^19.3.0",
+        "@vitejs/plugin-react": "^6.1.1",
+        "react": "^19.3.0",
+        "react-dom": "^19.3.0",
+        "tailwindcss": "^4.3.3",
+        "typescript": "^5.9.3",
+        "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
     },
     "devDependencies": {
         "@resvg/resvg-js": "^2.6.2",
-        "@tailwindcss/vite": "^4.3.3",
+        "@types/node": "^22.13.5",
         "concurrently": "^10.0.6",
         "fontaine": "^1.0.3",
         "laravel-vite-plugin": "^3.2.0",
+        "nodemon": "3.1.11",
         "playwright": "^1.64.1",
         "satori": "^0.63.2",
         "sharp": "^0.35.5",
-        "tailwindcss": "^4.3.3",
-        "vite": "^8.3.5"
-    },
-    "optionalDependencies": {
-        "@laravel/multiplex": "^0.4.5"
+        "vite-plus": "1.8.0"
     },
     "overrides": {
-        "fflate": "0.7.5"
+        "fflate": "0.7.5",
+        "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+    },
+    "engines": {
+        "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
     }
 }

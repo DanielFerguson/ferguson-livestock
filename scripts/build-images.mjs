@@ -52,7 +52,9 @@ async function buildVariant(name, variant, configModifiedAt) {
 
     for (const width of variant.widths) {
         if (width > maxWidth) {
-            throw new Error(`"${name}" asks for ${width}px, but ${variant.source} can only produce ${maxWidth}px at this aspect.`);
+            throw new Error(
+                `"${name}" asks for ${width}px, but ${variant.source} can only produce ${maxWidth}px at this aspect.`,
+            );
         }
 
         const height = Math.round((width * aspect.height) / aspect.width);

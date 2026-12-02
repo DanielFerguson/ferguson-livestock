@@ -2,11 +2,12 @@
  * The order form's browser side (see App\Livewire\OrderForm). Choices are set on $wire without a request;
  * this adds them up and trims them when the live stock feed shows less left than someone has chosen.
  */
-const money = (cents) => new Intl.NumberFormat('en-AU', {
-    style: 'currency',
-    currency: 'AUD',
-    minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
-}).format(cents / 100);
+const money = (cents) =>
+    new Intl.NumberFormat('en-AU', {
+        style: 'currency',
+        currency: 'AUD',
+        minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+    }).format(cents / 100);
 
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('orderForm', (items, open) => ({
@@ -73,9 +74,17 @@ document.addEventListener('alpine:init', () => {
 
         lines() {
             return Object.entries(this.items)
-                .map(([id, item]) => ({ name: item.name, count: item.box ? Number(this.$wire.box === id) : this.quantity(id), price: item.price }))
+                .map(([id, item]) => ({
+                    name: item.name,
+                    count: item.box ? Number(this.$wire.box === id) : this.quantity(id),
+                    price: item.price,
+                }))
                 .filter((line) => line.count > 0)
-                .map((line) => ({ ...line, label: line.count > 1 ? `${line.count} × ${line.name}` : line.name, total: line.count * line.price }));
+                .map((line) => ({
+                    ...line,
+                    label: line.count > 1 ? `${line.count} × ${line.name}` : line.name,
+                    total: line.count * line.price,
+                }));
         },
 
         total(deliveryFee) {
@@ -89,7 +98,8 @@ document.addEventListener('alpine:init', () => {
         },
 
         resetTurnstile() {
-            if (window.turnstile && document.getElementById('order-turnstile')) window.turnstile.reset('#order-turnstile');
+            if (window.turnstile && document.getElementById('order-turnstile'))
+                window.turnstile.reset('#order-turnstile');
         },
 
         /** Take in a live snapshot. Same wording as the server uses when checkout finds too little left. */
@@ -107,7 +117,9 @@ document.addEventListener('alpine:init', () => {
             // Items that share stock (a mince pack and 500g mince) are trimmed together, not one at a time: the biggest
             // bundles first, so a pack is kept and the singles beside it are cut. The server does the same (StockLedger::fit).
             const left = {};
-            const byBundleSize = Object.entries(this.items).sort(([idA, a], [idB, b]) => b.units - a.units || Number(idA) - Number(idB));
+            const byBundleSize = Object.entries(this.items).sort(
+                ([idA, a], [idB, b]) => b.units - a.units || Number(idA) - Number(idB),
+            );
 
             for (const [id, item] of byBundleSize) {
                 const wanted = this.chosen(id);
@@ -124,9 +136,11 @@ document.addEventListener('alpine:init', () => {
                     this.$wire.extras[id] = fits;
                 }
 
-                this.notices.push(fits > 0
-                    ? `There are only ${fits} of the ${item.name} left, so we’ve changed your order to ${fits}.`
-                    : `The ${item.name} just sold out, so we’ve taken it off your order.`);
+                this.notices.push(
+                    fits > 0
+                        ? `There are only ${fits} of the ${item.name} left, so we’ve changed your order to ${fits}.`
+                        : `The ${item.name} just sold out, so we’ve taken it off your order.`,
+                );
             }
         },
     }));

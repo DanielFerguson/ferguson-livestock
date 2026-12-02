@@ -3,9 +3,12 @@
  * badge in step with the conversations that need a look, and runs the Notifications control on Conversations.
  */
 
-const worker = 'serviceWorker' in navigator
-    ? navigator.serviceWorker.register('/admin-sw.js', { scope: '/admin' }).then(() => navigator.serviceWorker.ready)
-    : Promise.reject(new Error('This browser has no service workers.'));
+const worker =
+    'serviceWorker' in navigator
+        ? navigator.serviceWorker
+              .register('/admin-sw.js', { scope: '/admin' })
+              .then(() => navigator.serviceWorker.ready)
+        : Promise.reject(new Error('This browser has no service workers.'));
 
 // The control reports a browser without service workers itself, so the rejection needs no other handling.
 worker.catch(() => {});
@@ -118,7 +121,9 @@ document.addEventListener('alpine:init', () => {
             let subscription;
 
             try {
-                subscription = await (await worker).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
+                subscription = await (
+                    await worker
+                ).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
             } catch {
                 this.state = 'failed';
 

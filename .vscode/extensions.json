@@ -1,4 +1,4 @@
 {
-  "recommendations": ["laravel.vscode-laravel", "bradlc.vscode-tailwindcss"],
-  "unwantedRecommendations": []
+    "recommendations": ["laravel.vscode-laravel", "bradlc.vscode-tailwindcss"],
+    "unwantedRecommendations": []
 }

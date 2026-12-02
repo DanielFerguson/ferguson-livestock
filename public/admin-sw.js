@@ -17,15 +17,21 @@ self.addEventListener('push', (event) => {
     }
 
     const badge = Number(push.data?.badge ?? 0);
-    const setBadge = 'setAppBadge' in self.navigator
-        ? (badge > 0 ? self.navigator.setAppBadge(badge) : self.navigator.clearAppBadge()).catch(() => {})
-        : Promise.resolve();
+    const setBadge =
+        'setAppBadge' in self.navigator
+            ? (badge > 0 ? self.navigator.setAppBadge(badge) : self.navigator.clearAppBadge()).catch(() => {})
+            : Promise.resolve();
 
     // iOS stops sending pushes to a site that receives one without showing it, so every push shows.
-    event.waitUntil(Promise.all([
-        self.registration.showNotification(push.title ?? 'Ferguson Livestock', { body: push.body, data: push.data }),
-        setBadge,
-    ]));
+    event.waitUntil(
+        Promise.all([
+            self.registration.showNotification(push.title ?? 'Ferguson Livestock', {
+                body: push.body,
+                data: push.data,
+            }),
+            setBadge,
+        ]),
+    );
 });
 
 /**
@@ -49,21 +55,23 @@ self.addEventListener('notificationclick', (event) => {
 
     const url = adminUrl(event.notification.data?.url);
 
-    event.waitUntil((async () => {
-        const [open] = await self.clients.matchAll({ type: 'window' });
+    event.waitUntil(
+        (async () => {
+            const [open] = await self.clients.matchAll({ type: 'window' });
 
-        // navigate() doesn't use up the tap's permission to bring a window forward; focus() may, so it goes last.
-        if (open) {
-            try {
-                const client = (await open.navigate(url)) ?? open;
-                await client.focus().catch(() => {});
+            // navigate() doesn't use up the tap's permission to bring a window forward; focus() may, so it goes last.
+            if (open) {
+                try {
+                    const client = (await open.navigate(url)) ?? open;
+                    await client.focus().catch(() => {});
 
-                return;
-            } catch {
-                // navigate() is missing or refused: open a window instead.
+                    return;
+                } catch {
+                    // navigate() is missing or refused: open a window instead.
+                }
             }
-        }
 
-        await self.clients.openWindow(url);
-    })());
+            await self.clients.openWindow(url);
+        })(),
+    );
 });

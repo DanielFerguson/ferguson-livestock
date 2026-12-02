@@ -24,7 +24,7 @@ export const options = {
         },
     },
     thresholds: {
-        'http_req_failed': ['rate<0.01'],
+        http_req_failed: ['rate<0.01'],
         'http_req_duration{name:drop}': ['p(95)<300'],
         'http_req_duration{name:order}': ['p(95)<800'],
     },
@@ -37,7 +37,9 @@ export default function () {
     }
 
     const feed = http.get(`${BASE_URL}/api/drop`, { headers: { Accept: 'application/json' }, tags: { name: 'drop' } });
-    check(feed, { 'feed answers': (response) => response.status === 200 && response.json('server_time') !== undefined });
+    check(feed, {
+        'feed answers': (response) => response.status === 200 && response.json('server_time') !== undefined,
+    });
 
     sleep(1.7 + Math.random() * 0.6);
 }

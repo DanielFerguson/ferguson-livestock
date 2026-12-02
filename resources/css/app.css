@@ -2,7 +2,7 @@
 @import 'tailwindcss' source(none);
 
 @source '../views';
-@source '../../app';
+@source '../js';
 
 @theme {
     --color-forest: #1a2e1a;
