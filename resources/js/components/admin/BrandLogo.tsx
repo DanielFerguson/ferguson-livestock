@@ -13,21 +13,21 @@ export function BrandLogo({ name = 'Ferguson Livestock', variant = 'bar', classN
         <span
             className={cn(
                 'inline-flex items-center text-foreground',
-                isAuth ? 'flex-col gap-3 text-center' : 'gap-2.5',
+                isAuth ? 'flex-col gap-3 text-center' : 'min-w-0 gap-2',
                 className,
             )}
         >
             <img
                 src="/android-chrome-192x192.png"
-                width={isAuth ? 88 : 38}
-                height={isAuth ? 88 : 38}
+                width={isAuth ? 88 : 32}
+                height={isAuth ? 88 : 32}
                 alt=""
-                className={cn('shrink-0 rounded-full object-cover ring-1 ring-border', isAuth ? 'size-22' : 'size-9')}
+                className={cn('shrink-0 rounded-full object-cover ring-1 ring-border', isAuth ? 'size-22' : 'size-8')}
             />
             <span
                 className={cn(
-                    'font-display font-semibold leading-none tracking-tight',
-                    isAuth ? 'text-3xl sm:text-4xl' : 'text-xl',
+                    'font-display font-semibold tracking-tight',
+                    isAuth ? 'text-3xl leading-none sm:text-4xl' : 'whitespace-nowrap text-[1.125rem] leading-none',
                 )}
             >
                 {name}

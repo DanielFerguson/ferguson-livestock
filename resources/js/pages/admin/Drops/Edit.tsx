@@ -123,6 +123,22 @@ function centsToDollars(cents: number): string {
     return (cents / 100).toFixed(2);
 }
 
+function formatLocalDateTime(value: string): string {
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) {
+        return value;
+    }
+
+    return parsed.toLocaleString('en-AU', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+    });
+}
+
 export default function DropsEdit({ drop, items, revenue, productOptions, stripePrices }: DropsEditProps) {
     const form = useForm({
         name: drop.name,
@@ -242,10 +258,18 @@ export default function DropsEdit({ drop, items, revenue, productOptions, stripe
                   revenue.refundedCents > 0 ? `, after ${revenue.refundedFormatted} refunded` : ''
               }`;
 
+    const revenueCardCount = 3 + (revenue.cashOrders > 0 ? 1 : 0) + (revenue.ordersAtCheckout > 0 ? 1 : 0);
+    const revenueGridCols =
+        revenueCardCount === 5
+            ? 'sm:grid-cols-3 lg:grid-cols-5'
+            : revenueCardCount === 4
+              ? 'sm:grid-cols-2 lg:grid-cols-4'
+              : 'sm:grid-cols-3';
+
     return (
         <AdminLayout
             title={drop.name}
-            subtitle={`${drop.statusLabel} · Opens ${drop.opensAt}`}
+            subtitle={`${drop.statusLabel} · Opens ${formatLocalDateTime(drop.opensAt)}`}
             actions={
                 <div className="flex flex-wrap items-center gap-2">
                     <Button variant="outline" size="sm" asChild>
@@ -305,7 +329,7 @@ export default function DropsEdit({ drop, items, revenue, productOptions, stripe
         >
             <div className="space-y-6">
                 {/* Revenue overview */}
-                <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
+                <div className={`grid gap-4 ${revenueGridCols}`}>
                     <Card>
                         <CardContent className="p-4">
                             <div className="flex items-center justify-between text-xs text-muted-foreground">

@@ -166,9 +166,11 @@ export default function PasskeysIndex({
                                         const deleteDisabled = !canDeleteLastPasskey && passkeys.length <= 1;
                                         return (
                                             <TableRow key={pk.id}>
-                                                <TableCell className="flex items-center gap-2 font-medium">
-                                                    <KeyRound className="size-4 text-muted-foreground" />
-                                                    {pk.name}
+                                                <TableCell className="font-medium">
+                                                    <span className="inline-flex items-center gap-2">
+                                                        <KeyRound className="size-4 text-muted-foreground" />
+                                                        {pk.name}
+                                                    </span>
                                                 </TableCell>
                                                 <TableCell className="text-xs text-muted-foreground">
                                                     {pk.createdAt}

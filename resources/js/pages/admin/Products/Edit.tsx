@@ -84,7 +84,7 @@ export default function ProductsEdit({ product, components, typeOptions }: Produ
         >
             <form onSubmit={submit} className="space-y-6">
                 <Card>
-                    <CardContent className="grid gap-4 pt-6 sm:grid-cols-2">
+                    <CardContent className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-1.5">
                             <Label htmlFor="name">Name</Label>
                             <Input

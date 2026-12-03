@@ -189,24 +189,25 @@ export function AdminLayout({ title, subtitle, actions, children, fullWidth = fa
                 {/* Desktop sidebar */}
                 <aside
                     className={cn(
-                        'no-print hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-all lg:flex',
+                        'no-print hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-all lg:sticky lg:top-0 lg:flex lg:h-screen',
                         sidebarCollapsed ? 'w-16' : 'w-64',
                     )}
                 >
                     <div
                         className={cn(
-                            'flex h-16 items-center border-b border-sidebar-border px-4',
-                            sidebarCollapsed ? 'justify-center' : 'justify-between',
+                            'flex h-16 shrink-0 items-center border-b border-sidebar-border px-3.5',
+                            sidebarCollapsed ? 'justify-center px-2' : 'justify-between gap-2',
                         )}
                     >
                         {!sidebarCollapsed && (
-                            <Link href="/admin" className="focus:outline-none">
+                            <Link href="/admin" className="min-w-0 focus:outline-none">
                                 <BrandLogo name={appName} />
                             </Link>
                         )}
                         <Button
                             variant="ghost"
                             size="icon"
+                            className="shrink-0"
                             onClick={() => setSidebarCollapsed((c) => !c)}
                             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                         >
@@ -260,7 +261,7 @@ export function AdminLayout({ title, subtitle, actions, children, fullWidth = fa
 
                 <div className="flex min-w-0 flex-1 flex-col">
                     {/* Top bar */}
-                    <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur-sm sm:px-6">
+                    <header className="no-print sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-card/95 px-4 backdrop-blur-sm sm:px-6">
                         <div className="flex items-center gap-3">
                             <Button
                                 variant="ghost"

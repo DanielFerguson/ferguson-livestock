@@ -164,7 +164,7 @@ export default function OrdersIndex({ orders, tabs, drops, featuredDropId, deliv
                                 className={cn(
                                     'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-all cursor-pointer',
                                     active
-                                        ? 'bg-background text-foreground shadow-xs'
+                                        ? 'bg-card text-foreground shadow-xs'
                                         : 'text-muted-foreground hover:text-foreground',
                                 )}
                             >

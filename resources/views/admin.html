@@ -10,6 +10,16 @@
         <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
         <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
 
+        <script>
+            (function () {
+                var saved = localStorage.getItem('fl-admin-theme');
+                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                if (saved === 'dark' || (saved === null && prefersDark)) {
+                    document.documentElement.classList.add('dark');
+                }
+            })();
+        </script>
+
         {{ font_tags|default("", true)|safe }}
         {{ vite_react_refresh() }}
         {{ vite("resources/css/admin.css", "resources/js/app.tsx", "resources/js/pages/" ~ page.component ~ ".tsx") }}
