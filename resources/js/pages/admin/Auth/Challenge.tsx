@@ -162,8 +162,10 @@ export default function Challenge({ hasPasskeys, hasRecoveryCodes }: ChallengePr
                         {!hasPasskeys && !hasRecoveryCodes && (
                             <Alert variant="warning">
                                 No passkeys or recovery codes are configured for this account. Run{' '}
-                                <code className="font-mono text-xs">laravel admin:enroll --recovery-codes</code> on the
-                                server.
+                                <code className="font-mono text-xs">
+                                    ferguson-livestock admin:enroll --recovery-codes
+                                </code>{' '}
+                                on the server.
                             </Alert>
                         )}
 
