@@ -2,6 +2,7 @@ use laravel::cache;
 use laravel::event::{Event, listener};
 use laravel::prelude::*;
 use laravel::queue::events::JobFailed;
+use laravel::workflow::events::RunFailed;
 
 use crate::config::shop::ShopConfig;
 use crate::mail::in_house;
@@ -13,6 +14,11 @@ const ALERT_CACHE_KEY: &str = "failed-job-alert-sent";
 #[listener]
 pub async fn alert_admin_of_failed_job(event: Event<JobFailed>) -> laravel::Result<()> {
     notify_failed_job(&event.job.name, &event.error.to_string()).await
+}
+
+#[listener]
+pub async fn alert_admin_of_failed_workflow(event: Event<RunFailed>) -> laravel::Result<()> {
+    notify_failed_job(&event.workflow, &event.error.to_string()).await
 }
 
 pub async fn notify_failed_job(job_name: &str, reason: &str) -> laravel::Result<()> {

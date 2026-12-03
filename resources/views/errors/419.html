@@ -1,12 +1,5 @@
 {%- extends "layouts.app" -%}
 {%- from "components.error-page" import error_page -%}
-{%- block title %}This Page Has Expired | Ferguson Livestock{% endblock -%}
-{%- block og_title %}This Page Has Expired | Ferguson Livestock{% endblock -%}
-{%- block twitter_title %}This Page Has Expired | Ferguson Livestock{% endblock -%}
-{%- block description %}This page has been open too long.{% endblock -%}
-{%- block og_description %}This page has been open too long.{% endblock -%}
-{%- block twitter_description %}This page has been open too long.{% endblock -%}
-{%- block robots %}noindex, follow{% endblock -%}
 {%- block tracking %}<meta name="referrer" content="strict-origin">{% endblock -%}
 {%- block content -%}
     {{ error_page(

@@ -5,7 +5,7 @@ use rmcp::{ErrorData, RoleServer, schemars};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::actions::conversations::SendReply;
+use crate::actions::conversations;
 use crate::config::services::TwilioConfig;
 use crate::mcp::support::{
     ConfirmationTokens, Presenter, destructive_annotations, non_destructive_annotations, read_only_annotations,
@@ -195,7 +195,7 @@ async fn prepare_reply(
 
     let phone = australian_mobile::to_e164(raw_phone).unwrap_or_else(|| raw_phone.to_owned());
     let text = SmsText::tidy(&input.body);
-    let blocker = SendReply::blocker(&phone, &text)
+    let blocker = conversations::reply_blocker(&phone, &text)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
     let summary = ConversationList::summary(&phone)
@@ -281,7 +281,7 @@ async fn send_reply(
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
 
     run_audited_change("send-reply", &raw, actor.as_ref(), || async {
-        let message = SendReply::run(&*sms, &phone, &text).await?;
+        let message = conversations::send_reply(&*sms, &phone, &text).await?;
         Ok(json!({
             "sent": message.status == SmsStatus::Sent,
             "message": Presenter::message(&message),

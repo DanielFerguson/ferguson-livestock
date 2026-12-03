@@ -1,24 +1,26 @@
-use std::collections::{BTreeMap, HashMap};
-use std::fs;
-use std::path::Path;
-use std::sync::OnceLock;
+use std::collections::BTreeMap;
+use std::pin::pin;
+use std::task::{Context as TaskContext, Poll, Waker};
 
+use laravel::config::Config;
+use laravel::head::schema::Schema;
+use laravel::head::{self, Head, Robots};
 use laravel::http::{Redirect, Request, Response};
 use laravel::prelude::*;
 use laravel::view::View;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::config::services::{MetaConfig, TurnstileConfig};
 use crate::config::shop::{self, ShopConfig};
 use crate::models::DropStatus;
 use crate::stock::snapshot::DropSnapshot;
 use crate::support::catalogue::{Catalogue, CatalogueEntry};
 use crate::support::faqs::Faqs;
+use crate::support::fonts::FontAssets;
+use crate::support::melbourne;
 use crate::support::money;
 use crate::support::responsive_images::{ResponsiveImage, ResponsiveImages};
 use crate::support::structured_data::StructuredData;
-use crate::support::turnstile::Turnstile;
 
 const VARIANT_NAMES: [&str; 8] = [
     "logo",
@@ -135,7 +137,7 @@ impl LiveDropView {
                     .opens_at
                     .parse::<laravel::time::Timestamp>()
                     .ok()
-                    .map(|ts| format_melbourne_datetime(&ts));
+                    .map(melbourne::long_datetime);
                 (state, formatted)
             }
             None => ("none", None),
@@ -149,14 +151,54 @@ impl LiveDropView {
     }
 }
 
-pub(crate) fn format_melbourne_datetime(ts: &laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%A %-d %B at %-I:%M%P"))
-        .unwrap_or_else(|_| ts.format("%A %-d %B at %-I:%M%P"))
+struct JsonLdSchema {
+    schema_type: String,
+    document: Value,
 }
 
-pub fn shop_context() -> Value {
-    let config = laravel::config();
+impl Serialize for JsonLdSchema {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.document.serialize(serializer)
+    }
+}
+
+impl Schema for JsonLdSchema {
+    fn schema_type(&self) -> &str {
+        &self.schema_type
+    }
+}
+
+pub(crate) fn page_head(request: &Request, title: &str, description: &str) -> Head {
+    let canonical = StructuredData::url(request.path());
+
+    Head::new()
+        .title(title)
+        .description(description)
+        .canonical_url(&canonical)
+        .meta("og:url", canonical)
+}
+
+fn with_structured_data(mut head: Head, doc: Value) -> Head {
+    if let Some(graph) = doc.get("@graph").and_then(Value::as_array) {
+        for node in graph {
+            if let Some(schema_type) = node.get("@type").and_then(Value::as_str) {
+                head = head.schema(JsonLdSchema {
+                    schema_type: schema_type.to_owned(),
+                    document: node.clone(),
+                });
+            }
+        }
+    } else if let Some(schema_type) = doc.get("@type").and_then(Value::as_str) {
+        head = head.schema(JsonLdSchema {
+            schema_type: schema_type.to_owned(),
+            document: doc,
+        });
+    }
+
+    head
+}
+
+pub fn shop_context(config: &Config) -> Value {
     let shop_config = config.section::<ShopConfig>();
 
     json!({
@@ -210,8 +252,7 @@ pub fn shop_context() -> Value {
     })
 }
 
-pub(crate) async fn responsive_images_map() -> laravel::Result<BTreeMap<String, ResponsiveImage>> {
-    let images = laravel::resolve::<ResponsiveImages>().await?;
+fn images_map_from(images: &ResponsiveImages) -> BTreeMap<String, ResponsiveImage> {
     let mut map = BTreeMap::new();
 
     for name in VARIANT_NAMES {
@@ -220,213 +261,47 @@ pub(crate) async fn responsive_images_map() -> laravel::Result<BTreeMap<String, 
         }
     }
 
-    Ok(map)
-}
-
-#[derive(Deserialize)]
-struct ManifestChunk {
-    file: String,
-    #[serde(default)]
-    integrity: String,
-}
-
-#[derive(Clone, Debug)]
-struct FontAssets {
-    fonts_css: Option<(String, String)>,
-    source_sans_woff2: Option<String>,
-    cormorant_woff2: Option<String>,
-    caveat_woff2: Option<String>,
-}
-
-static FONT_ASSETS: OnceLock<FontAssets> = OnceLock::new();
-
-fn load_font_assets(base_path: &Path) -> &'static FontAssets {
-    FONT_ASSETS.get_or_init(|| {
-        let manifest_path = base_path.join("public/build/manifest.json");
-        let Ok(raw) = fs::read_to_string(&manifest_path) else {
-            return FontAssets {
-                fonts_css: None,
-                source_sans_woff2: None,
-                cormorant_woff2: None,
-                caveat_woff2: None,
-            };
-        };
-
-        let Ok(manifest) = serde_json::from_str::<HashMap<String, ManifestChunk>>(&raw) else {
-            return FontAssets {
-                fonts_css: None,
-                source_sans_woff2: None,
-                cormorant_woff2: None,
-                caveat_woff2: None,
-            };
-        };
-
-        let mut fonts_css = None;
-        let mut source_sans_woff2 = None;
-        let mut cormorant_woff2 = None;
-        let mut caveat_woff2 = None;
-
-        for (key, chunk) in manifest {
-            if key.starts_with("_fonts-") && key.ends_with(".css") {
-                fonts_css = Some((format!("/build/{}", chunk.file), chunk.integrity));
-            } else if key.starts_with("_source-sans-3-") && key.ends_with(".woff2") {
-                source_sans_woff2 = Some(format!("/build/{}", chunk.file));
-            } else if key.starts_with("_cormorant-garamond-") && key.ends_with(".woff2") {
-                cormorant_woff2 = Some(format!("/build/{}", chunk.file));
-            } else if key.starts_with("_caveat-") && key.ends_with(".woff2") {
-                caveat_woff2 = Some(format!("/build/{}", chunk.file));
-            }
-        }
-
-        FontAssets {
-            fonts_css,
-            source_sans_woff2,
-            cormorant_woff2,
-            caveat_woff2,
-        }
-    })
+    map
 }
 
 pub(crate) fn font_tags(fonts: &[&str]) -> String {
-    let base_path = &laravel::config().app.base_path;
-    let hot_path = base_path.join("public/hot");
-    if let Ok(hot_url) = fs::read_to_string(&hot_path) {
-        let hot_url = hot_url.trim().trim_end_matches('/');
-        if !hot_url.is_empty() {
-            return format!(r#"<link rel="stylesheet" href="{hot_url}/@id/virtual:laravel-vite-plugin-fonts.css">"#);
-        }
-    }
-
-    let assets = load_font_assets(base_path);
-    let mut tags = Vec::new();
-
-    for alias in fonts {
-        let href = match *alias {
-            "source-sans" => assets.source_sans_woff2.as_deref(),
-            "cormorant" => assets.cormorant_woff2.as_deref(),
-            "caveat" => assets.caveat_woff2.as_deref(),
-            _ => None,
-        };
-        if let Some(href) = href {
-            tags.push(format!(
-                r#"<link rel="preload" as="font" type="font/woff2" href="{href}" crossorigin>"#
-            ));
-        }
-    }
-
-    if let Some((css_href, integrity)) = &assets.fonts_css {
-        if integrity.is_empty() {
-            tags.push(format!(r#"<link rel="stylesheet" href="{css_href}">"#));
-        } else {
-            tags.push(format!(
-                r#"<link rel="stylesheet" href="{css_href}" integrity="{integrity}">"#
-            ));
-        }
-    }
-
-    tags.join("\n    ")
+    FontAssets::resolve_sync().tags(fonts)
 }
 
-pub(crate) fn encode_json_ld(schema: &Value) -> laravel::Result<String> {
-    let raw = serde_json::to_string(schema)?;
-    Ok(raw
-        .replace('<', r"\u003c")
-        .replace('>', r"\u003e")
-        .replace('&', r"\u0026"))
+pub(crate) fn base_layout_data(
+    request: &Request,
+    fonts: &FontAssets,
+    images: &ResponsiveImages,
+    font_aliases: &[&str],
+) -> Value {
+    json!({
+        "request_path": request.path(),
+        "font_tags": fonts.tags(font_aliases),
+        "images": images_map_from(images),
+        "current_year": melbourne::current_year(),
+    })
 }
 
-pub(crate) fn encode_json_ld_list(schemas: &[Value]) -> laravel::Result<Vec<String>> {
-    schemas.iter().map(encode_json_ld).collect()
-}
-
-pub(crate) fn current_melbourne_year() -> i16 {
-    let now = laravel::now();
-    now.in_tz(shop::TIMEZONE)
-        .map(|z| z.year())
-        .unwrap_or_else(|_| now.year())
-}
-
-pub(crate) fn canonical_for(path: &str) -> String {
-    let site_url = laravel::config().section::<ShopConfig>().canonical_url().to_owned();
-    if path == "/" {
-        format!("{site_url}/")
-    } else {
-        format!("{site_url}/{}", path.trim_start_matches('/'))
-    }
-}
-
-pub(crate) fn meta_pixel_id() -> Option<String> {
-    laravel::config()
-        .section::<MetaConfig>()
-        .pixel_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
-pub(crate) fn turnstile_site_key() -> Option<String> {
-    if !Turnstile::is_enabled() {
-        return None;
-    }
-
-    laravel::config()
-        .section::<TurnstileConfig>()
-        .site_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
-pub(crate) async fn base_layout_data(request: &Request, fonts: &[&str]) -> laravel::Result<Value> {
-    let config = laravel::config();
-    let shop_config = config.section::<ShopConfig>();
-    let site_url = shop_config.canonical_url().to_owned();
-    let path = request.path().to_owned();
-    let images = responsive_images_map().await?;
-
-    Ok(json!({
-        "shop": shop_context(),
-        "site_url": site_url,
-        "request_path": path,
-        "page_canonical": canonical_for(&path),
-        "page_image": format!("{site_url}{}", shop::OG_IMAGE_PATH),
-        "page_image_alt": shop::OG_IMAGE_ALT,
-        "page_image_width": shop::OG_IMAGE_WIDTH,
-        "page_image_height": shop::OG_IMAGE_HEIGHT,
-        "page_robots": "index, follow",
-        "ad_tracking": true,
-        "meta_pixel_id": meta_pixel_id(),
-        "meta_events": [],
-        "turnstile_enabled": Turnstile::is_enabled(),
-        "turnstile_site_key": turnstile_site_key(),
-        "turnstile_field": Turnstile::FIELD,
-        "consent_wording": crate::models::Subscriber::CONSENT_WORDING,
-        "font_tags": font_tags(fonts),
-        "images": images,
-        "current_year": current_melbourne_year(),
-        "extra_scripts": [],
-        "structured_data_scripts": [],
-        "drop_status_url": Value::Null,
-        "drop_poll_ms": shop_config.drop_poll_ms,
-    }))
-}
-
-pub async fn home(request: Request) -> laravel::Result<View> {
+pub async fn home(
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<View> {
     let catalogue = Catalogue::from_database().await?;
     let faqs = Faqs::for_catalogue(&catalogue);
     let live_drop = LiveDropView::current().await?;
 
-    let title = "Murray Grey Beef Boxes Ballarat | Ferguson Livestock";
+    let title = "Murray Grey Beef Boxes Ballarat";
+    let full_title = format!("{title} | {}", shop::NAME);
     let description = shop::BRAND_SHORT_DESCRIPTION;
-    let schema = encode_json_ld(&StructuredData::home(title, description))?;
 
-    let mut base = base_layout_data(&request, &["source-sans", "cormorant"]).await?;
+    head::merge(with_structured_data(
+        page_head(&request, title, description),
+        StructuredData::home(&full_title, description),
+    ));
+
+    let mut base = base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant"]);
     if let Some(obj) = base.as_object_mut() {
-        obj.insert("page_title".to_owned(), json!(title));
-        obj.insert("page_description".to_owned(), json!(description));
-        obj.insert("structured_data_scripts".to_owned(), json!([schema]));
         obj.insert(
             "catalogue".to_owned(),
             serde_json::to_value(ViewCatalogue::from_catalogue(&catalogue))?,
@@ -438,20 +313,21 @@ pub async fn home(request: Request) -> laravel::Result<View> {
     Ok(view("pages.home", base))
 }
 
-pub async fn beef_boxes(request: Request) -> laravel::Result<View> {
+pub async fn beef_boxes(
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<View> {
     let catalogue = Catalogue::from_database().await?;
-    let title = "Farm-Direct Murray Grey Beef Boxes | Ferguson Livestock";
+    let title = "Farm-Direct Murray Grey Beef Boxes";
+    let full_title = format!("{title} | {}", shop::NAME);
     let description = "Compare Ferguson Livestock’s 5kg and 10kg Murray Grey beef boxes, current prices, typical contents, freezer guidance, delivery and pickup options.";
 
-    let mut base = base_layout_data(&request, &["source-sans", "cormorant"]).await?;
     let beef_box_image_url = {
-        let config = laravel::config();
-        let site_url = config.section::<ShopConfig>().canonical_url();
-        let fallback = base
-            .get("images")
-            .and_then(|imgs| imgs.get("beef-box"))
-            .and_then(|img| img.get("fallback"))
-            .and_then(Value::as_str)
+        let site_url = laravel::config().section::<ShopConfig>().canonical_url().to_owned();
+        let fallback = images
+            .get("beef-box")
+            .map(|img| img.fallback.as_str())
             .unwrap_or(shop::OG_IMAGE_PATH);
         if fallback.starts_with("http") {
             fallback.to_owned()
@@ -459,17 +335,14 @@ pub async fn beef_boxes(request: Request) -> laravel::Result<View> {
             format!("{site_url}{fallback}")
         }
     };
-    let schemas = encode_json_ld_list(&StructuredData::beef_boxes(
-        title,
-        description,
-        &catalogue,
-        &beef_box_image_url,
-    ))?;
 
+    let head = StructuredData::beef_boxes(&full_title, description, &catalogue, &beef_box_image_url)
+        .into_iter()
+        .fold(page_head(&request, title, description), with_structured_data);
+    head::merge(head);
+
+    let mut base = base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant"]);
     if let Some(obj) = base.as_object_mut() {
-        obj.insert("page_title".to_owned(), json!(title));
-        obj.insert("page_description".to_owned(), json!(description));
-        obj.insert("structured_data_scripts".to_owned(), json!(schemas));
         obj.insert(
             "meta_events".to_owned(),
             json!([["ViewContent", { "content_name": "Beef boxes" }, null]]),
@@ -483,40 +356,41 @@ pub async fn beef_boxes(request: Request) -> laravel::Result<View> {
     Ok(view("pages.beef-boxes", base))
 }
 
-pub async fn our_story(request: Request) -> laravel::Result<View> {
-    let title = "Meet Daniel and Tahlia Ferguson | Ferguson Livestock";
-    let description = "Meet the young Snake Valley farmers behind Ferguson Livestock and learn why they are building their future around Murray Grey cattle and local customers.";
-    let schema = encode_json_ld(&StructuredData::web_page_with_type(
-        "/our-story",
-        title,
-        description,
-        "AboutPage",
-    ))?;
+pub async fn our_story(
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<View> {
+    let title = "Meet Dan and Tahlia Ferguson";
+    let full_title = format!("{title} | {}", shop::NAME);
+    let description = "We’re Dan and Tahlia Ferguson. Read how we started our Murray Grey stud in Snake Valley and sell farm-direct beef across the Ballarat region.";
 
-    let mut base = base_layout_data(&request, &["source-sans", "cormorant"]).await?;
-    if let Some(obj) = base.as_object_mut() {
-        obj.insert("page_title".to_owned(), json!(title));
-        obj.insert("page_description".to_owned(), json!(description));
-        obj.insert("structured_data_scripts".to_owned(), json!([schema]));
-    }
+    head::merge(with_structured_data(
+        page_head(&request, title, description),
+        StructuredData::web_page_with_type("/our-story", &full_title, description, "AboutPage"),
+    ));
 
+    let base = base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant"]);
     Ok(view("pages.our-story", base))
 }
 
-pub async fn delivery(request: Request) -> laravel::Result<View> {
+pub async fn delivery(
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<View> {
     let catalogue = Catalogue::from_database().await?;
-    let area = shop::DELIVERY_AREA_NAME;
-    let title = "Beef Delivery and Farm Pickup Ballarat | Ferguson Livestock";
-    let description = format!(
-        "Personal Ferguson Livestock delivery across the {area}, plus free farm pickup in Snake Valley from 10am to 4pm, and what to do if something isn’t right."
-    );
-    let schema = encode_json_ld(&StructuredData::web_page("/delivery", title, &description))?;
+    let title = "Beef Delivery and Farm Pickup Ballarat";
+    let full_title = format!("{title} | {}", shop::NAME);
+    let description = "Personal evening delivery (after 4pm) within 60km of Ballarat town centre, free farm pickup in Snake Valley from 10am to 4pm, and what to do if something isn’t right.";
 
-    let mut base = base_layout_data(&request, &["source-sans", "cormorant"]).await?;
+    head::merge(with_structured_data(
+        page_head(&request, title, description),
+        StructuredData::web_page("/delivery", &full_title, description),
+    ));
+
+    let mut base = base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant"]);
     if let Some(obj) = base.as_object_mut() {
-        obj.insert("page_title".to_owned(), json!(title));
-        obj.insert("page_description".to_owned(), json!(description));
-        obj.insert("structured_data_scripts".to_owned(), json!([schema]));
         obj.insert(
             "catalogue".to_owned(),
             serde_json::to_value(ViewCatalogue::from_catalogue(&catalogue))?,
@@ -530,63 +404,74 @@ pub async fn delivery(request: Request) -> laravel::Result<View> {
     Ok(view("pages.delivery", base))
 }
 
-pub async fn faq(request: Request) -> laravel::Result<View> {
+pub async fn faq(
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<View> {
     let catalogue = Catalogue::from_database().await?;
     let faqs = Faqs::for_catalogue(&catalogue);
-    let title = "Beef Box Questions and Answers | Ferguson Livestock";
+    let title = "Beef Box Questions and Answers";
+    let full_title = format!("{title} | {}", shop::NAME);
     let description = "Straight answers about Ferguson Livestock beef-box contents, prices, individual cuts, delivery, pickup, farming and sold-out drops.";
-    let schemas = encode_json_ld_list(&[
-        StructuredData::web_page("/faq", title, description),
-        StructuredData::faq(&faqs),
-    ])?;
 
-    let mut base = base_layout_data(&request, &["source-sans", "cormorant"]).await?;
+    let head = [
+        StructuredData::web_page("/faq", &full_title, description),
+        StructuredData::faq(&faqs),
+    ]
+    .into_iter()
+    .fold(page_head(&request, title, description), with_structured_data);
+    head::merge(head);
+
+    let mut base = base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant"]);
     if let Some(obj) = base.as_object_mut() {
-        obj.insert("page_title".to_owned(), json!(title));
-        obj.insert("page_description".to_owned(), json!(description));
-        obj.insert("structured_data_scripts".to_owned(), json!(schemas));
         obj.insert("faqs".to_owned(), serde_json::to_value(&faqs)?);
     }
 
     Ok(view("pages.faq", base))
 }
 
-pub async fn contact(request: Request) -> laravel::Result<View> {
-    let title = "Contact Daniel and Tahlia | Ferguson Livestock";
-    let description = "Talk directly with Daniel and Tahlia Ferguson about Murray Grey beef boxes, Ballarat-region delivery or farm pickup in Snake Valley.";
-    let schema = encode_json_ld(&StructuredData::web_page_with_type(
-        "/contact",
-        title,
-        description,
-        "ContactPage",
-    ))?;
+pub async fn contact(
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<View> {
+    let title = "Contact Dan and Tahlia";
+    let full_title = format!("{title} | {}", shop::NAME);
+    let description = "Talk directly with Dan and Tahlia Ferguson about Murray Grey beef boxes, Ballarat-region delivery or farm pickup in Snake Valley.";
 
-    let mut base = base_layout_data(&request, &["source-sans", "cormorant"]).await?;
-    if let Some(obj) = base.as_object_mut() {
-        obj.insert("page_title".to_owned(), json!(title));
-        obj.insert("page_description".to_owned(), json!(description));
-        obj.insert("structured_data_scripts".to_owned(), json!([schema]));
-    }
+    head::merge(with_structured_data(
+        page_head(&request, title, description),
+        StructuredData::web_page_with_type("/contact", &full_title, description, "ContactPage"),
+    ));
 
+    let base = base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant"]);
     Ok(view("pages.contact", base))
 }
 
-pub async fn privacy(request: Request) -> laravel::Result<View> {
-    let title = "Privacy | Ferguson Livestock";
+pub async fn privacy(
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<View> {
+    let title = "Privacy";
+    let full_title = format!("{title} | {}", shop::NAME);
     let description = "How Ferguson Livestock collects, uses and protects information provided through the wait list and ordering, and how we use Meta for advertising.";
-    let schema = encode_json_ld(&StructuredData::web_page("/privacy", title, description))?;
 
-    let mut base = base_layout_data(&request, &["source-sans", "cormorant"]).await?;
-    if let Some(obj) = base.as_object_mut() {
-        obj.insert("page_title".to_owned(), json!(title));
-        obj.insert("page_description".to_owned(), json!(description));
-        obj.insert("structured_data_scripts".to_owned(), json!([schema]));
-    }
+    head::merge(with_structured_data(
+        page_head(&request, title, description),
+        StructuredData::web_page("/privacy", &full_title, description),
+    ));
 
+    let base = base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant"]);
     Ok(view("pages.privacy", base))
 }
 
-pub async fn thank_you(request: Request) -> laravel::Result<View> {
+pub async fn thank_you(
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<View> {
     let session = request.session().ok();
     let first_name = session.and_then(|s| s.get::<String>("waitlist.first_name"));
     let lead_event_id = session.and_then(|s| s.get::<String>("waitlist.lead_event_id"));
@@ -596,12 +481,12 @@ pub async fn thank_you(request: Request) -> laravel::Result<View> {
 
     let site_url = laravel::config().section::<ShopConfig>().url.clone();
     let share_text = format!(
-        "I just joined the wait list for farm-fresh Murray Grey beef from Ferguson Livestock. Have a look: {site_url}"
+        "I just joined the wait list for Murray Grey beef from Ferguson Livestock in Snake Valley. Have a look: {site_url}"
     );
     let share_sms_url = format!("sms:?&body={}", urlencoding::encode(&share_text));
     let share_mailto_url = format!(
         "mailto:?subject={}&body={}",
-        urlencoding::encode("Farm-fresh beef from Ferguson Livestock"),
+        urlencoding::encode("Murray Grey beef from Ferguson Livestock"),
         urlencoding::encode(&share_text),
     );
     let share_facebook_url = format!(
@@ -614,14 +499,17 @@ pub async fn thank_you(request: Request) -> laravel::Result<View> {
         None => json!([]),
     };
 
-    let mut base = base_layout_data(&request, &["source-sans", "cormorant", "caveat"]).await?;
+    head::merge(
+        page_head(
+            &request,
+            "Thank You",
+            "Thanks for joining our wait list. We’ll text you when the next beef drop opens.",
+        )
+        .robots([Robots::NoIndex, Robots::Follow]),
+    );
+
+    let mut base = base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant", "caveat"]);
     if let Some(obj) = base.as_object_mut() {
-        obj.insert("page_title".to_owned(), json!("Thank You | Ferguson Livestock"));
-        obj.insert(
-            "page_description".to_owned(),
-            json!("Thanks for joining our wait list! We'll be in touch when the next beef drop is ready."),
-        );
-        obj.insert("page_robots".to_owned(), json!("noindex, follow"));
         obj.insert("meta_events".to_owned(), meta_events);
         obj.insert("first_name".to_owned(), json!(first_name));
         obj.insert("confirmation_coming".to_owned(), json!(confirmation_coming));
@@ -648,32 +536,16 @@ pub fn render_error_response(status: laravel::http::StatusCode, request: &Reques
         _ => return None,
     };
 
-    let path = request.path().to_owned();
-    let site_url = laravel::config().section::<ShopConfig>().canonical_url().to_owned();
-
     let mut data = json!({
         "status": code,
-        "shop": shop_context(),
-        "site_url": site_url,
-        "request_path": path,
-        "page_canonical": canonical_for(&path),
-        "page_image": format!("{site_url}{}", shop::OG_IMAGE_PATH),
-        "page_image_alt": shop::OG_IMAGE_ALT,
-        "page_image_width": shop::OG_IMAGE_WIDTH,
-        "page_image_height": shop::OG_IMAGE_HEIGHT,
-        "page_robots": "noindex, follow",
+        "request_path": request.path(),
         "ad_tracking": false,
         "meta_pixel_id": Value::Null,
-        "meta_events": [],
         "font_tags": font_tags(&["source-sans", "cormorant"]),
-        "current_year": current_melbourne_year(),
-        "extra_scripts": [],
-        "structured_data_scripts": [],
-        "drop_status_url": Value::Null,
-        "drop_poll_ms": laravel::config().section::<ShopConfig>().drop_poll_ms,
+        "current_year": melbourne::current_year(),
     });
 
-    if let Ok(images) = futures_or_none_images()
+    if let Ok(images) = resolve_error_images()
         && let Some(obj) = data.as_object_mut()
     {
         obj.insert("images".to_owned(), serde_json::to_value(images).unwrap_or(Value::Null));
@@ -683,14 +555,13 @@ pub fn render_error_response(status: laravel::http::StatusCode, request: &Reques
     Some(rendered.into_response())
 }
 
-fn futures_or_none_images() -> laravel::Result<BTreeMap<String, ResponsiveImage>> {
+fn resolve_error_images() -> laravel::Result<BTreeMap<String, ResponsiveImage>> {
+    let mut cx = TaskContext::from_waker(Waker::noop());
+    if let Poll::Ready(Ok(images)) = pin!(laravel::resolve::<ResponsiveImages>()).poll(&mut cx) {
+        return Ok(images_map_from(&images));
+    }
+
     let base_path = &laravel::config().app.base_path;
     let images = ResponsiveImages::from_manifest(base_path)?;
-    let mut map = BTreeMap::new();
-    for name in VARIANT_NAMES {
-        if let Some(img) = images.get(name) {
-            map.insert(name.to_owned(), img.clone());
-        }
-    }
-    Ok(map)
+    Ok(images_map_from(&images))
 }

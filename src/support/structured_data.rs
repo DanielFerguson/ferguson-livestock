@@ -68,6 +68,13 @@ impl StructuredData {
                     "areaServed": [
                         { "@type": "City", "name": shop::LOCATION_NEARBY_CITY },
                         { "@type": "Place", "name": shop::LOCATION_LOCALITY },
+                        { "@type": "Place", "name": "Smythesdale" },
+                        { "@type": "Place", "name": "Buninyong" },
+                        { "@type": "Place", "name": "Creswick" },
+                        { "@type": "Place", "name": "Clunes" },
+                        { "@type": "Place", "name": "Beaufort" },
+                        { "@type": "Place", "name": "Linton" },
+                        { "@type": "Place", "name": "Miners Rest" },
                     ],
                     "contactPoint": {
                         "@type": "ContactPoint",
@@ -78,7 +85,7 @@ impl StructuredData {
                     },
                     "priceRange": "$$",
                     "currenciesAccepted": "AUD",
-                    "paymentAccepted": "Credit Card",
+                    "paymentAccepted": "Credit Card, Debit Card, Apple Pay, Google Pay",
                 },
                 {
                     "@type": "WebSite",

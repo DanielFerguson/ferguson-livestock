@@ -1,5 +1,8 @@
 use laravel::config::Section;
 
+use crate::services::stripe_gateway::STRIPE_API_BASE;
+use crate::services::twilio_gateway::TWILIO_API_BASE;
+
 #[derive(Debug, Clone, Section)]
 pub struct StripeConfig {
     #[env("STRIPE_KEY")]
@@ -10,6 +13,9 @@ pub struct StripeConfig {
 
     #[env("STRIPE_WEBHOOK_SECRET")]
     pub webhook_secret: Option<String>,
+
+    #[env("STRIPE_API_BASE", default = "https://api.stripe.com/v1")]
+    pub api_base: String,
 }
 
 impl StripeConfig {
@@ -19,6 +25,11 @@ impl StripeConfig {
 
     pub fn is_live_key(&self) -> bool {
         self.secret.as_deref().is_some_and(|s| s.starts_with("sk_live_"))
+    }
+
+    pub fn api_base(&self) -> &str {
+        let trimmed = self.api_base.trim().trim_end_matches('/');
+        if trimmed.is_empty() { STRIPE_API_BASE } else { trimmed }
     }
 }
 
@@ -41,6 +52,9 @@ pub struct TwilioConfig {
 
     #[env("TWILIO_STATUS_CALLBACK_URL")]
     pub status_callback_url: Option<String>,
+
+    #[env("TWILIO_API_BASE", default = "https://api.twilio.com/2010-04-01")]
+    pub api_base: String,
 }
 
 impl TwilioConfig {
@@ -60,6 +74,11 @@ impl TwilioConfig {
 
     pub fn from(&self) -> Option<&str> {
         self.from_number.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    pub fn api_base(&self) -> &str {
+        let trimmed = self.api_base.trim().trim_end_matches('/');
+        if trimmed.is_empty() { TWILIO_API_BASE } else { trimmed }
     }
 }
 

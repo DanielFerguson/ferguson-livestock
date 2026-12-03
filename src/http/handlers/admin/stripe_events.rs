@@ -3,9 +3,9 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::config::shop;
 use crate::jobs::process_stripe_event::ProcessStripeEvent;
 use crate::models::StripeEvent;
+use crate::support::melbourne;
 
 #[laravel::query]
 pub struct StripeEventFilters {
@@ -50,7 +50,7 @@ pub async fn index(Query(filters): Query<StripeEventFilters>) -> laravel::Result
         .map(|event| StripeEventRow {
             id: event.id.clone(),
             event_type: event.event_type,
-            received_at: format_melbourne_with_seconds(event.received_at),
+            received_at: melbourne::datetime_with_seconds(event.received_at),
             processed: event.processed_at.is_some(),
             outcome: if event.processed_at.is_some() {
                 "Done".to_owned()
@@ -73,12 +73,10 @@ pub async fn index(Query(filters): Query<StripeEventFilters>) -> laravel::Result
     ))
 }
 
-pub async fn retry(Params(event_id): Params<String>) -> laravel::Result<Redirect> {
-    let event = StripeEvent::find(&event_id).await?.or_abort(404)?;
-
-    if event.processed_at.is_none() {
+pub async fn retry(stripe_event: StripeEvent) -> laravel::Result<Redirect> {
+    if stripe_event.processed_at.is_none() {
         ProcessStripeEvent {
-            event_id: event.id.clone(),
+            event_id: stripe_event.id,
         }
         .dispatch()
         .await?;
@@ -86,10 +84,4 @@ pub async fn retry(Params(event_id): Params<String>) -> laravel::Result<Redirect
     }
 
     Ok(Redirect::back())
-}
-
-fn format_melbourne_with_seconds(ts: laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%a %-d %b, %-I:%M:%S%P"))
-        .unwrap_or_else(|_| ts.format("%a %-d %b, %-I:%M:%S%P"))
 }

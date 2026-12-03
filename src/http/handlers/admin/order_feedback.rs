@@ -1,9 +1,8 @@
 use laravel::inertia::{self, Page, props};
-use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::config::shop;
 use crate::models::OrderFeedback;
+use crate::support::melbourne;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,7 +33,7 @@ pub async fn index() -> laravel::Result<Page> {
             rating: row.rating,
             stars: row.stars(),
             comment: row.comment,
-            updated_at: format_melbourne(row.updated_at),
+            updated_at: melbourne::datetime(row.updated_at),
         });
 
     Ok(inertia::render(
@@ -43,10 +42,4 @@ pub async fn index() -> laravel::Result<Page> {
             feedback => feedback,
         },
     ))
-}
-
-fn format_melbourne(ts: laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%a %-d %b, %-I:%M%P"))
-        .unwrap_or_else(|_| ts.format("%a %-d %b, %-I:%M%P"))
 }

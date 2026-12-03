@@ -6,8 +6,8 @@ use laravel::prelude::*;
 use laravel::rate_limit;
 use laravel::time::{ToSpan, civil::Date};
 
-use crate::actions::conversations::OrderConfirmationTexts;
-use crate::checkout::order_payments::OrderPayments;
+use crate::actions::order_texts;
+use crate::checkout::order_payments;
 use crate::config::shop;
 use crate::jobs::send_admin_push::SendAdminPushJob;
 use crate::mail::delivery_night_changed::DeliveryNightChanged;
@@ -254,10 +254,10 @@ pub async fn hand_over(orders: Vec<Order>) -> laravel::Result<Vec<Order>> {
 
     for mut order in orders {
         if order.status == OrderStatus::CashOwed {
-            OrderPayments::mark_cash_received(&mut order).await?;
+            order_payments::mark_cash_received(&mut order).await?;
         }
 
-        if !OrderPayments::mark_fulfilled(&mut order).await? {
+        if !order_payments::mark_fulfilled(&mut order).await? {
             not_handed_over.push(order);
         }
     }
@@ -361,7 +361,7 @@ pub async fn change_delivery_night(mut order: Order, night: &str) -> laravel::Re
 
         update!(locked { delivery_day: next_day }).await?;
 
-        Box::pin(OrderConfirmationTexts::rewrite_waiting(&locked)).await?;
+        Box::pin(order_texts::rewrite_waiting(&locked)).await?;
 
         let new_night = locked.delivery_night(Some(&locked.drop)).unwrap_or_default();
         let shop_email = laravel::config()

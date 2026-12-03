@@ -4,14 +4,13 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::actions::conversations::SendReply;
-use crate::config::shop;
+use crate::actions::conversations;
 use crate::models::{ConversationFilter, ConversationState, SmsDirection, SmsStatus, Subscriber};
 use crate::services::sms_gateway::SmsGateway;
 use crate::sms::conversation_list::ConversationList;
 use crate::sms::opt_keywords::OptOutKeywords;
-use crate::support::australian_mobile;
 use crate::support::errors::DomainError;
+use crate::support::{australian_mobile, melbourne};
 
 #[laravel::query]
 pub struct ConversationQuery {
@@ -99,7 +98,7 @@ pub async fn index(Query(query): Query<ConversationQuery>) -> laravel::Result<Pa
             name: s.name,
             last_body: s.last.body,
             last_direction: s.last.direction,
-            last_at: format_melbourne(s.last.created_at),
+            last_at: melbourne::datetime(s.last.created_at),
             unread: s.unread,
             opted_out: s.opted_out,
             follow_up: s.follow_up,
@@ -142,7 +141,7 @@ pub async fn index(Query(query): Query<ConversationQuery>) -> laravel::Result<Pa
                     body: m.body,
                     status: m.status,
                     status_label: m.status.label().to_owned(),
-                    created_at: format_melbourne(m.created_at),
+                    created_at: melbourne::datetime(m.created_at),
                     is_broadcast: m.sms_broadcast_id.is_some(),
                     opted_out_in_message,
                 }
@@ -191,12 +190,12 @@ pub async fn index(Query(query): Query<ConversationQuery>) -> laravel::Result<Pa
 pub async fn reply(sms: Inject<dyn SmsGateway>, Valid(input): Valid<ReplyInput>) -> laravel::Result<Redirect> {
     let phone = australian_mobile::to_e164(&input.phone).unwrap_or_else(|| input.phone.clone());
 
-    let message = match SendReply::run(&*sms, &phone, &input.body).await {
+    let message = match conversations::send_reply(&*sms, &phone, &input.body).await {
         Ok(msg) => msg,
         Err(err) => {
             if let Some(DomainError::CannotReply(msg)) = err.downcast_ref::<DomainError>() {
                 inertia::flash("toast_error", msg.clone())?;
-                return Ok(Redirect::to(conversation_url(&phone)));
+                return Ok(redirect!(index, phone = &phone));
             }
             return Err(err);
         }
@@ -212,21 +211,21 @@ pub async fn reply(sms: Inject<dyn SmsGateway>, Valid(input): Valid<ReplyInput>)
         inertia::flash("toast", "Reply sent")?;
     }
 
-    Ok(Redirect::to(conversation_url(&phone)))
+    Ok(redirect!(index, phone = &phone))
 }
 
 pub async fn follow_up(Valid(input): Valid<ConversationPhoneInput>) -> laravel::Result<Redirect> {
     let phone = australian_mobile::to_e164(&input.phone).unwrap_or(input.phone);
     ConversationState::follow_up(&phone).await?;
 
-    Ok(Redirect::to(conversation_url(&phone)))
+    Ok(redirect!(index, phone = &phone))
 }
 
 pub async fn clear_follow_up(Valid(input): Valid<ConversationPhoneInput>) -> laravel::Result<Redirect> {
     let phone = australian_mobile::to_e164(&input.phone).unwrap_or(input.phone);
     ConversationState::clear_follow_up(&phone).await?;
 
-    Ok(Redirect::to(conversation_url(&phone)))
+    Ok(redirect!(index, phone = &phone))
 }
 
 pub async fn done(Valid(input): Valid<ConversationPhoneInput>) -> laravel::Result<Redirect> {
@@ -234,15 +233,5 @@ pub async fn done(Valid(input): Valid<ConversationPhoneInput>) -> laravel::Resul
     ConversationState::mark_done(&phone).await?;
     ConversationList::mark_read(&phone).await?;
 
-    Ok(Redirect::to(conversation_url(&phone)))
-}
-
-fn conversation_url(phone: &str) -> String {
-    format!("/admin/conversations?phone={}", urlencoding::encode(phone))
-}
-
-fn format_melbourne(ts: laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%a %-d %b, %-I:%M%P"))
-        .unwrap_or_else(|_| ts.format("%a %-d %b, %-I:%M%P"))
+    Ok(redirect!(index, phone = &phone))
 }

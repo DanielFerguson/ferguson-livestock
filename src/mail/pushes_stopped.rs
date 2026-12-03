@@ -1,8 +1,14 @@
-use laravel::mail::{Mailable, Message};
-use laravel::view::{data, view};
+use laravel::mail::Mailable;
+use laravel::prelude::*;
 
 use crate::config::shop::ShopConfig;
+use crate::http::handlers::admin::conversations;
 
+#[derive(Mailable)]
+#[mail(
+    subject = "Your phone has stopped getting notifications for new texts",
+    view = "mail.pushes-stopped"
+)]
 pub struct PushesStoppedMail {
     pub conversations_url: String,
 }
@@ -17,23 +23,12 @@ impl PushesStoppedMail {
 
 impl Default for PushesStoppedMail {
     fn default() -> Self {
-        let config = laravel::config();
-        let url = config.section::<ShopConfig>().canonical_url();
-        Self {
-            conversations_url: format!("{url}/admin/conversations"),
-        }
-    }
-}
+        let conversations_url = route!(conversations::index).unwrap_or_else(|_| {
+            let config = laravel::config();
+            let url = config.section::<ShopConfig>().canonical_url();
+            format!("{url}/admin/conversations")
+        });
 
-impl Mailable for PushesStoppedMail {
-    fn build(&self) -> laravel::Result<Message> {
-        Ok(Message::new()
-            .subject("Your phone has stopped getting notifications for new texts")
-            .view(view(
-                "mail.pushes-stopped",
-                data! {
-                    conversations_url => self.conversations_url,
-                },
-            )))
+        Self { conversations_url }
     }
 }

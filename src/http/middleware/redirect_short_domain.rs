@@ -1,29 +1,24 @@
-use laravel::http::{IntoResponse, Middleware, Next, Redirect, Request, Response};
+use laravel::config::Section;
+use laravel::http::{IntoResponse, Next, Redirect, Request, Response, middleware};
 
 use crate::config::shop::ShopConfig;
 use crate::models::Order;
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct RedirectShortDomain;
+#[middleware]
+pub async fn redirect_short_domain(shop: Section<ShopConfig>, request: Request, next: Next) -> Response {
+    let main_site = shop.canonical_url();
 
-impl Middleware for RedirectShortDomain {
-    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        let config = laravel::config();
-        let shop = config.section::<ShopConfig>();
-        let main_site = shop.canonical_url();
-
-        if !is_on_short_domain(&request, shop, main_site) {
-            return Ok(next.run(request).await);
-        }
-
-        let token = request.path().trim_matches('/');
-
-        if Order::is_valid_access_token(token) {
-            return Ok(Redirect::to(format!("{main_site}/orders/{token}")).into_response());
-        }
-
-        Ok(Redirect::to(main_site).into_response())
+    if !is_on_short_domain(&request, &shop, main_site) {
+        return next.run(request).await;
     }
+
+    let token = request.path().trim_matches('/');
+
+    if Order::is_valid_access_token(token) {
+        return Redirect::to(format!("{main_site}/orders/{token}")).into_response();
+    }
+
+    Redirect::to(main_site).into_response()
 }
 
 fn is_on_short_domain(request: &Request, shop: &ShopConfig, main_site: &str) -> bool {

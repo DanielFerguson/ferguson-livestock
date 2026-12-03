@@ -41,11 +41,6 @@ export interface Paginator<T> {
     prev_page_url?: string | null;
     next_page_url?: string | null;
     links?: PaginationLink[];
-    currentPage?: number;
-    lastPage?: number;
-    perPage?: number;
-    prevUrl?: string | null;
-    nextUrl?: string | null;
 }
 
 export interface NotificationActionItem {

@@ -1,14 +1,14 @@
 use laravel::axum::body::{Body, to_bytes};
 use laravel::axum::http as axum_http;
 use laravel::cache;
+use laravel::config::Section;
 use laravel::http::header::{self, HeaderName, HeaderValue};
-use laravel::http::{Method, Middleware, Next, Request, Response, StatusCode};
+use laravel::http::{Method, Next, Request, Response, StatusCode, middleware};
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct MarketingResponseCache;
+use crate::config::response_cache::ResponseCacheConfig;
 
 pub const VERSION_KEY: &str = "marketing_response_cache:version";
 const CSRF_PLACEHOLDER: &str = "__MARKETING_CACHE_CSRF_TOKEN__";
@@ -22,111 +22,108 @@ struct CachedResponse {
     body: Vec<u8>,
 }
 
-impl MarketingResponseCache {
-    pub async fn clear() -> laravel::Result<()> {
-        let _ = cache::increment_or_add(VERSION_KEY, 1_i64, 30.days()).await?;
-        Ok(())
-    }
-
-    pub async fn cache_key_for(origin: &str, path: &str, method: &Method) -> laravel::Result<String> {
-        let version = cache::get::<i64>(VERSION_KEY).await?.unwrap_or(0);
-        let raw = format!("responsecache-{version}-{origin}-{path}-{}", method.as_str());
-        let digest = hex::encode(Sha256::digest(raw.as_bytes()));
-        Ok(format!("marketing_response_cache:{digest}"))
-    }
-
-    pub async fn has_been_cached(origin: &str, path: &str, method: &Method) -> laravel::Result<bool> {
-        let key = Self::cache_key_for(origin, path, method).await?;
-        cache::has(&key).await
-    }
-
-    pub fn strip_cookies(response: &mut Response) {
-        response.headers_mut().remove(header::SET_COOKIE);
-    }
+pub async fn clear() -> laravel::Result<()> {
+    let _ = cache::increment_or_add(VERSION_KEY, 1_i64, 30.days()).await?;
+    Ok(())
 }
 
-impl Middleware for MarketingResponseCache {
-    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        if !should_cache_request(&request) {
-            return Ok(next.run(request).await);
-        }
-
-        let session = request.session().ok().cloned();
-        if let Some(ref session) = session
-            && session_prevents_cache(session)
-        {
-            return Ok(next.run(request).await);
-        }
-
-        let origin = request.origin();
-        let path = request.path().to_owned();
-        let method = request.method().clone();
-        let csrf_token = session.as_ref().map(laravel::session::Session::token);
-
-        let cache_key = Self::cache_key_for(&origin, &path, &method).await?;
-
-        if let Some(cached) = cache::get::<CachedResponse>(&cache_key).await? {
-            return build_cached_response(cached, csrf_token.as_deref());
-        }
-
-        let response = next.run(request).await;
-
-        if response.status() != StatusCode::OK {
-            return Ok(response);
-        }
-
-        let (mut parts, body) = response.into_http().into_parts();
-        let bytes = to_bytes(body, MAX_CACHE_BODY_BYTES)
-            .await
-            .map_err(|err| laravel::Error::msg(format!("Failed to buffer marketing response body: {err}")))?;
-
-        let is_html = parts
-            .headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|ct| ct.contains("text/html"));
-
-        parts.headers.remove(header::SET_COOKIE);
-
-        let cached_headers: Vec<(String, String)> = parts
-            .headers
-            .iter()
-            .filter(|(name, _)| *name != header::SET_COOKIE && *name != header::CONTENT_LENGTH)
-            .filter_map(|(name, value)| {
-                value
-                    .to_str()
-                    .ok()
-                    .map(|val| (name.as_str().to_owned(), val.to_owned()))
-            })
-            .collect();
-
-        let cached_body = if is_html {
-            replace_bytes_if_present(&bytes, csrf_token.as_deref(), CSRF_PLACEHOLDER)
-        } else {
-            bytes.to_vec()
-        };
-
-        let entry = CachedResponse {
-            status: parts.status.as_u16(),
-            headers: cached_headers,
-            body: cached_body,
-        };
-
-        if let Err(error) = cache::put(&cache_key, entry, CACHE_LIFETIME_SECONDS.seconds()).await {
-            tracing::warn!(%error, key = %cache_key, "Failed to store marketing response in cache");
-        }
-
-        let rebuilt = axum_http::Response::from_parts(parts, Body::from(bytes));
-        Ok(Response::from_http(rebuilt))
-    }
+pub async fn cache_key_for(origin: &str, path: &str, method: &Method) -> laravel::Result<String> {
+    let version = cache::get::<i64>(VERSION_KEY).await?.unwrap_or(0);
+    let raw = format!("responsecache-{version}-{origin}-{path}-{}", method.as_str());
+    let digest = hex::encode(Sha256::digest(raw.as_bytes()));
+    Ok(format!("marketing_response_cache:{digest}"))
 }
 
-fn should_cache_request(request: &Request) -> bool {
-    let enabled = std::env::var("RESPONSE_CACHE_ENABLED")
-        .ok()
-        .is_none_or(|val| !matches!(val.trim().to_ascii_lowercase().as_str(), "false" | "0" | "off"));
+pub async fn has_been_cached(origin: &str, path: &str, method: &Method) -> laravel::Result<bool> {
+    let key = cache_key_for(origin, path, method).await?;
+    cache::has(&key).await
+}
 
-    if !enabled {
+pub fn strip_cookies(response: &mut Response) {
+    response.headers_mut().remove(header::SET_COOKIE);
+}
+
+#[middleware]
+pub async fn marketing_response_cache(
+    config: Section<ResponseCacheConfig>,
+    request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
+    if !should_cache_request(&request, &config) {
+        return Ok(next.run(request).await);
+    }
+
+    let session = request.session().ok().cloned();
+    if let Some(ref session) = session
+        && session_prevents_cache(session)
+    {
+        return Ok(next.run(request).await);
+    }
+
+    let origin = request.origin();
+    let path = request.path().to_owned();
+    let method = request.method().clone();
+    let csrf_token = session.as_ref().map(laravel::session::Session::token);
+
+    let cache_key = cache_key_for(&origin, &path, &method).await?;
+
+    if let Some(cached) = cache::get::<CachedResponse>(&cache_key).await? {
+        return build_cached_response(cached, csrf_token.as_deref());
+    }
+
+    let response = next.run(request).await;
+
+    if response.status() != StatusCode::OK {
+        return Ok(response);
+    }
+
+    let (mut parts, body) = response.into_http().into_parts();
+    let bytes = to_bytes(body, MAX_CACHE_BODY_BYTES)
+        .await
+        .map_err(|err| laravel::Error::msg(format!("Failed to buffer marketing response body: {err}")))?;
+
+    let is_html = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.contains("text/html"));
+
+    parts.headers.remove(header::SET_COOKIE);
+
+    let cached_headers: Vec<(String, String)> = parts
+        .headers
+        .iter()
+        .filter(|(name, _)| *name != header::SET_COOKIE && *name != header::CONTENT_LENGTH)
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|val| (name.as_str().to_owned(), val.to_owned()))
+        })
+        .collect();
+
+    let cached_body = if is_html {
+        replace_bytes_if_present(&bytes, csrf_token.as_deref(), CSRF_PLACEHOLDER)
+    } else {
+        bytes.to_vec()
+    };
+
+    let entry = CachedResponse {
+        status: parts.status.as_u16(),
+        headers: cached_headers,
+        body: cached_body,
+    };
+
+    if let Err(error) = cache::put(&cache_key, entry, CACHE_LIFETIME_SECONDS.seconds()).await {
+        tracing::warn!(%error, key = %cache_key, "Failed to store marketing response in cache");
+    }
+
+    let rebuilt = axum_http::Response::from_parts(parts, Body::from(bytes));
+    Ok(Response::from_http(rebuilt))
+}
+
+fn should_cache_request(request: &Request, config: &ResponseCacheConfig) -> bool {
+    if !config.enabled {
         return false;
     }
 
@@ -134,11 +131,10 @@ fn should_cache_request(request: &Request) -> bool {
         return false;
     }
 
-    if let (Ok(name), Ok(expected)) = (
-        std::env::var("CACHE_BYPASS_HEADER_NAME"),
-        std::env::var("CACHE_BYPASS_HEADER_VALUE"),
-    ) && !name.is_empty()
-        && request.header(name.as_str()) == Some(expected.as_str())
+    if let (Some(name), Some(expected)) = (
+        config.bypass_header_name.as_deref().filter(|s| !s.is_empty()),
+        config.bypass_header_value.as_deref(),
+    ) && request.header(name) == Some(expected)
     {
         return false;
     }

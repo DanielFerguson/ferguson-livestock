@@ -28,7 +28,7 @@
             {% if _transactional %}
                 {% call button(href=url("/"), attrs={"class": "px-4 sm:px-5"}) %}Home{% endcall %}
             {% else %}
-                {% call button(href=url("/order"), attrs={"class": "px-4 sm:px-5"}) %}Shop{% endcall %}
+                {% call button(href=url("/order"), attrs={"class": "px-4 sm:px-5"}) %}Order{% endcall %}
             {% endif %}
 
             {# <details> opens and closes without JavaScript on every browser, including older phones. #}

@@ -1,16 +1,11 @@
 version: 2
 
 updates:
-    - package-ecosystem: composer
+    - package-ecosystem: cargo
       directory: /
       schedule:
           interval: weekly
       open-pull-requests-limit: 5
-      groups:
-          laravel:
-              patterns: ['laravel/*', 'livewire/*', 'filament/*']
-          testing:
-              patterns: ['pestphp/*', 'phpunit/*', 'larastan/*', 'phpstan/*', 'rector/*', 'driftingly/*']
 
     - package-ecosystem: npm
       directory: /

@@ -1,27 +1,11 @@
-use laravel::auth::RequestGuard;
-use laravel::container::singleton;
+use laravel::config::Section;
 use laravel::http::middleware::Throttle;
 use laravel::http::{Next, StatusCode, middleware};
 use laravel::prelude::*;
 use serde_json::json;
 
 use crate::config::services::McpConfig;
-use crate::models::{McpToken, User};
-
-#[singleton]
-pub struct McpTokenGuard;
-
-impl RequestGuard for McpTokenGuard {
-    type User = User;
-
-    async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
-        let Some(token) = authenticate_bearer(request).await? else {
-            return Ok(None);
-        };
-
-        Ok(Some((*token.user).clone()))
-    }
-}
+use crate::models::McpToken;
 
 #[middleware]
 pub async fn authenticate_mcp_token(mut request: Request, next: Next) -> laravel::Result<Response> {
@@ -44,8 +28,8 @@ pub async fn authenticate_mcp_token(mut request: Request, next: Next) -> laravel
 }
 
 #[middleware]
-pub async fn throttle_mcp(request: Request, next: Next) -> laravel::Result<Response> {
-    let rate_limit = laravel::config().section::<McpConfig>().rate_limit.max(1);
+pub async fn throttle_mcp(mcp: Section<McpConfig>, request: Request, next: Next) -> laravel::Result<Response> {
+    let rate_limit = mcp.rate_limit.max(1);
     let key = match request.extension::<McpToken>() {
         Some(token) => format!("mcp:{}", token.token_hash),
         None => format!("mcp:ip:{}", request.ip()),

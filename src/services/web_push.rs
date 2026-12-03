@@ -1,7 +1,6 @@
 use std::fmt;
 
 use laravel::container::singleton;
-use laravel::event::Event;
 use laravel::http::client;
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -11,6 +10,7 @@ use web_push::{
 };
 
 use crate::config::services::VapidConfig;
+pub use crate::events::PushNotificationFailed;
 use crate::models::{Order, PushSubscription, SmsMessage, Subscriber, User};
 use crate::sms::conversation_list::ConversationList;
 use crate::support::australian_mobile;
@@ -68,15 +68,6 @@ pub struct PushSendReport {
     pub endpoint: String,
     pub status: Option<u16>,
     pub success: bool,
-    pub expired: bool,
-    pub reason: String,
-}
-
-#[derive(Clone, Debug, Event)]
-pub struct PushNotificationFailed {
-    pub user_id: i64,
-    pub endpoint: String,
-    pub status: Option<u16>,
     pub expired: bool,
     pub reason: String,
 }

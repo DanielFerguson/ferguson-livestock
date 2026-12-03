@@ -1,4 +1,5 @@
 use laravel::http::{Redirect, Request};
+use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::time::ToSpan;
 use laravel::validation::{
@@ -6,13 +7,14 @@ use laravel::validation::{
 };
 
 use crate::config::shop;
+use crate::http::handlers::pages;
 use crate::jobs::send_meta_event::SendMetaEvent;
-use crate::jobs::send_sign_up_confirmation::SendSignUpConfirmation;
 use crate::models::Subscriber;
 use crate::support::ad_campaign::AdCampaign;
 use crate::support::australian_mobile;
 use crate::support::meta::{MetaConversions, MetaEvents, MetaVisitor};
 use crate::support::turnstile::Turnstile;
+use crate::workflows::SignUpConfirmationWorkflow;
 
 struct AustralianMobileRule;
 
@@ -127,7 +129,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
     };
 
     if form.website.as_deref().is_some_and(|value| !value.trim().is_empty()) {
-        return Ok(Redirect::to("/thank-you"));
+        return Ok(redirect!(pages::thank_you));
     }
 
     let mobile = australian_mobile::to_e164(&form.phone).ok_or_else(|| {
@@ -161,9 +163,9 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
         SendMetaEvent { event }.dispatch().await?;
     }
 
-    let confirmation_coming = SendSignUpConfirmation::queue_for(&subscriber, is_new).await?;
+    let confirmation_coming = SignUpConfirmationWorkflow::queue_for(&subscriber, is_new).await?;
 
-    let mut redirect = Redirect::to("/thank-you")
+    let mut redirect = redirect!(pages::thank_you)
         .with("waitlist.first_name", &first_name)
         .with("waitlist.confirmation_coming", confirmation_coming);
 

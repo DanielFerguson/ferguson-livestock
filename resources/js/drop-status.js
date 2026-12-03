@@ -140,6 +140,10 @@ function render() {
     for (const el of document.querySelectorAll('[data-drop-stock]'))
         el.textContent = stockText(snapshot.items?.[el.dataset.dropStock]);
     for (const el of document.querySelectorAll('[data-drop-held]')) el.textContent = snapshot.held;
+    for (const el of document.querySelectorAll('[data-drop-held-wrap]')) el.hidden = !snapshot.held;
+    for (const el of document.querySelectorAll('[data-drop-held-label]')) {
+        el.textContent = snapshot.held === 1 ? '1 order is' : snapshot.held > 1 ? `${snapshot.held} orders are` : '';
+    }
     tick();
 }
 

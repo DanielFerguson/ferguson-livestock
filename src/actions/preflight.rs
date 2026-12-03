@@ -1,6 +1,6 @@
 use laravel::cache;
 use laravel::config::mail::MailerConfig;
-use laravel::db;
+use laravel::db::{self, col};
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::time::{ToSpan, civil::Date};
@@ -16,70 +16,62 @@ use crate::support::turnstile::Turnstile;
 
 pub const MINUTES_BEFORE_OPENING: i64 = 10;
 
-pub struct RunDropPreflight;
-
-impl RunDropPreflight {
-    pub async fn run(drop: &mut Drop) -> laravel::Result<PreflightReport> {
-        drop.load_missing(Drop::items.with(DropItem::product.with(Product::bundle.with(Bundle::component))))
-            .await?;
-
-        let mut problems = Vec::new();
-        problems.extend(stock_problems(drop).await?);
-        problems.extend(delivery_problems(drop));
-        problems.extend(bot_check_problems());
-        problems.extend(Box::pin(infrastructure_problems()).await?);
-
-        match Box::pin(price_and_webhook_problems(drop)).await {
-            Ok(stripe_problems) => problems.extend(stripe_problems),
-            Err(err) => problems.push(format!("Couldn’t reach Stripe to check this drop: {err}")),
-        }
-
-        let now = laravel::now().timestamp();
-        let report = PreflightReport {
-            passed: problems.is_empty(),
-            problems,
-            checked_at: format_iso8601_zulu(now),
-        };
-
-        update!(drop {
-            preflight_ran_at: Some(now),
-            preflight_report: Some(report.clone()),
-        })
+pub async fn run(drop: &mut Drop) -> laravel::Result<PreflightReport> {
+    drop.load_missing(Drop::items.with(DropItem::product.with(Product::bundle.with(Bundle::component))))
         .await?;
 
-        Ok(report)
+    let mut problems = Vec::new();
+    problems.extend(stock_problems(drop).await?);
+    problems.extend(delivery_problems(drop));
+    problems.extend(bot_check_problems());
+    problems.extend(Box::pin(infrastructure_problems()).await?);
+
+    match Box::pin(price_and_webhook_problems(drop)).await {
+        Ok(stripe_problems) => problems.extend(stripe_problems),
+        Err(err) => problems.push(format!("Couldn’t reach Stripe to check this drop: {err}")),
     }
+
+    let now = laravel::now().timestamp();
+    let report = PreflightReport {
+        passed: problems.is_empty(),
+        problems,
+        checked_at: format_iso8601_zulu(now),
+    };
+
+    update!(drop {
+        preflight_ran_at: Some(now),
+        preflight_report: Some(report.clone()),
+    })
+    .await?;
+
+    Ok(report)
 }
 
-pub struct CheckDropBeforeItOpens;
+pub fn lock_key(drop_id: i64) -> String {
+    format!("drop-preflight:{drop_id}")
+}
 
-impl CheckDropBeforeItOpens {
-    pub fn lock_key(drop_id: i64) -> String {
-        format!("drop-preflight:{drop_id}")
+pub async fn check_before_opening(drop: &mut Drop) -> laravel::Result<bool> {
+    let drop_id = drop.id;
+    let ran = cache::lock(&lock_key(drop_id), 120.seconds())?
+        .get(async move || {
+            let mut current = Drop::find_or_fail(drop_id).await?;
+            if current.preflight_ran_at.is_some() {
+                return Ok(false);
+            }
+
+            let report = run(&mut current).await?;
+            notify_admin(&current, &report).await?;
+            Ok(true)
+        })
+        .await?
+        .unwrap_or(false);
+
+    if ran {
+        drop.refresh().await?;
     }
 
-    pub async fn run(drop: &mut Drop) -> laravel::Result<bool> {
-        let drop_id = drop.id;
-        let ran = cache::lock(&Self::lock_key(drop_id), 120.seconds())?
-            .get(async move || {
-                let mut current = Drop::find_or_fail(drop_id).await?;
-                if current.preflight_ran_at.is_some() {
-                    return Ok(false);
-                }
-
-                let report = RunDropPreflight::run(&mut current).await?;
-                notify_admin(&current, &report).await?;
-                Ok(true)
-            })
-            .await?
-            .unwrap_or(false);
-
-        if ran {
-            drop.refresh().await?;
-        }
-
-        Ok(ran)
-    }
+    Ok(ran)
 }
 
 pub async fn run_scheduled_if_unopened(drop_id: i64) -> laravel::Result<()> {
@@ -100,7 +92,7 @@ pub async fn run_scheduled_if_unopened(drop_id: i64) -> laravel::Result<()> {
         return Ok(());
     }
 
-    CheckDropBeforeItOpens::run(&mut drop).await?;
+    check_before_opening(&mut drop).await?;
     Ok(())
 }
 
@@ -273,12 +265,28 @@ async fn queue_problems() -> Vec<String> {
         ));
     }
 
+    if let Ok(failed_workflows) = db::table("workflow_runs")
+        .filter(col("status").eq("failed"))
+        .count()
+        .await
+        && failed_workflows > 0
+    {
+        let noun = if failed_workflows == 1 {
+            "workflow run has"
+        } else {
+            "workflow runs have"
+        };
+        problems.push(format!(
+            "{failed_workflows} {noun} failed. Look at them before the drop: they may be order settlements or customer texts."
+        ));
+    }
+
     problems
 }
 
 async fn cache_problems() -> Vec<String> {
-    let nonce: u32 = rand::random();
-    let key = format!("preflight-probe-{nonce:08x}");
+    let nonce = laravel::str::random(8);
+    let key = format!("preflight-probe-{nonce}");
 
     match cache::put(&key, "ok", 10.seconds()).await {
         Ok(()) => {}

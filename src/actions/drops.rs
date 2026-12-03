@@ -5,14 +5,14 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::{Timestamp, civil::Date};
 
-use crate::actions::broadcasts::{SaveBroadcast, SaveBroadcastInput};
+use crate::actions::broadcasts::{self, SaveBroadcastInput};
 use crate::config::shop;
-use crate::jobs::run_drop_preflight::RunDropPreflightWhenDue;
 use crate::models::{Bundle, Drop, DropItem, DropStatus, Product, SmsBroadcast};
 use crate::services::{PaymentGateway, PriceCheck};
 use crate::sms::drop_announcement::DropAnnouncement;
 use crate::stock::snapshot::{DropSnapshot, clear_marketing_cache};
 use crate::support::errors::DomainError;
+use crate::workflows::DropPreflightWorkflow;
 
 #[derive(Clone, Debug, Default)]
 pub struct SaveDropInput {
@@ -140,7 +140,7 @@ pub async fn save(mut drop: Option<&mut Drop>, input: SaveDropInput) -> laravel:
     .await?;
 
     invalidate_caches().await?;
-    RunDropPreflightWhenDue::time_for(&saved).await?;
+    DropPreflightWorkflow::time_for(&saved).await?;
 
     Ok(saved)
 }
@@ -209,7 +209,7 @@ pub async fn publish(drop: &mut Drop) -> laravel::Result<Drop> {
 
     drop.refresh().await?;
     invalidate_caches().await?;
-    RunDropPreflightWhenDue::time_for(drop).await?;
+    DropPreflightWorkflow::time_for(drop).await?;
 
     Ok(drop.clone())
 }
@@ -461,7 +461,7 @@ pub async fn remove_item(item: &DropItem) -> laravel::Result<()> {
 pub async fn announce(drop: &Drop, created_by: Option<i64>) -> laravel::Result<SmsBroadcast> {
     let body = DropAnnouncement::body_for(drop);
 
-    SaveBroadcast::run(
+    broadcasts::save(
         None,
         SaveBroadcastInput {
             body: Some(body),

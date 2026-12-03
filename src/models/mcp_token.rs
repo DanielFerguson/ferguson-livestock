@@ -1,8 +1,6 @@
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use rand::Rng;
-use rand::distr::Alphanumeric;
 use sha2::{Digest, Sha256};
 
 use crate::models::User;
@@ -32,11 +30,7 @@ impl McpToken {
         name: impl Into<String>,
         expires_at: Option<Timestamp>,
     ) -> laravel::Result<(Self, String)> {
-        let suffix: String = rand::rng()
-            .sample_iter(&Alphanumeric)
-            .take(48)
-            .map(char::from)
-            .collect();
+        let suffix = laravel::str::random(48);
         let plain_text = format!("{}{suffix}", Self::PREFIX);
         let token_hash = Self::hash(&plain_text);
 

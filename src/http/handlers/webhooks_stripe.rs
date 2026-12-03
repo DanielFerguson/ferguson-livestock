@@ -1,3 +1,4 @@
+use laravel::config::Section;
 use laravel::db;
 use laravel::http::{Request, Response, StatusCode};
 use laravel::prelude::*;
@@ -8,36 +9,24 @@ use crate::jobs::process_stripe_event::ProcessStripeEvent;
 use crate::models::StripeEvent;
 use crate::services::stripe_gateway::StripePaymentGateway;
 
-pub async fn handle(request: Request) -> laravel::Result<Response> {
+pub async fn handle(stripe: Section<StripeConfig>, request: Request) -> laravel::Result<Response> {
     let payload = request.content().map(|bytes| bytes.as_ref()).unwrap_or(&[]);
     let signature = request.header("stripe-signature").unwrap_or("");
-    let secret = laravel::config()
-        .section::<StripeConfig>()
-        .webhook_secret
-        .clone()
-        .unwrap_or_default();
+    let secret = stripe.webhook_secret.as_deref().unwrap_or("");
 
-    if StripePaymentGateway::verify_webhook_signature(payload, signature, &secret).is_err() {
-        return Ok(Json(json!({ "error": "Invalid signature" }))
-            .with_status(StatusCode::BAD_REQUEST)
-            .into_response());
+    if StripePaymentGateway::verify_webhook_signature(payload, signature, secret).is_err() {
+        return Ok(bad_request("Invalid signature"));
     }
 
     let Ok(parsed): Result<Value, _> = serde_json::from_slice(payload) else {
-        return Ok(Json(json!({ "error": "Invalid signature" }))
-            .with_status(StatusCode::BAD_REQUEST)
-            .into_response());
+        return Ok(bad_request("Invalid payload"));
     };
 
-    let Some(event_id) = parsed.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-        return Ok(Json(json!({ "error": "Invalid signature" }))
-            .with_status(StatusCode::BAD_REQUEST)
-            .into_response());
-    };
-    let Some(event_type) = parsed.get("type").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-        return Ok(Json(json!({ "error": "Invalid signature" }))
-            .with_status(StatusCode::BAD_REQUEST)
-            .into_response());
+    let (Some(event_id), Some(event_type)) = (
+        parsed.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()),
+        parsed.get("type").and_then(Value::as_str).filter(|s| !s.is_empty()),
+    ) else {
+        return Ok(bad_request("Missing event id or type"));
     };
 
     let received_at = laravel::now().timestamp();
@@ -60,4 +49,10 @@ pub async fn handle(request: Request) -> laravel::Result<Response> {
     }
 
     Ok(Json(json!({ "received": true })).into_response())
+}
+
+fn bad_request(message: &str) -> Response {
+    Json(json!({ "error": message }))
+        .with_status(StatusCode::BAD_REQUEST)
+        .into_response()
 }

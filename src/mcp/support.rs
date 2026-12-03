@@ -2,8 +2,6 @@ use laravel::cache;
 use laravel::model::Relation;
 use laravel::str::Ulid;
 use laravel::time::{Dates, Timestamp, ToSpan, civil::DateTime, tz::TimeZone};
-use rand::Rng;
-use rand::distr::Alphanumeric;
 use rmcp::handler::server::common::{schema_for_empty_input, schema_for_input};
 use rmcp::handler::server::router::tool::ToolRoute;
 use rmcp::handler::server::tool::{ToolCallContext, parse_json_object};
@@ -46,11 +44,7 @@ impl ConfirmationTokens {
         previewed: &T,
         actor_token: Option<&McpToken>,
     ) -> laravel::Result<String> {
-        let token: String = rand::rng()
-            .sample_iter(&Alphanumeric)
-            .take(24)
-            .map(char::from)
-            .collect();
+        let token = laravel::str::random(24);
 
         let stored = StoredConfirmation {
             action: action.to_owned(),

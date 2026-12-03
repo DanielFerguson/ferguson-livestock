@@ -1,36 +1,28 @@
-use laravel::mail::{Mailable, Message};
-use laravel::view::{data, view};
+use laravel::mail::Mailable;
 
 use crate::models::Order;
 
+#[derive(Mailable)]
+#[mail(subject = "{reference} moved to {new_night}", view = "mail.orders.night-changed")]
 pub struct DeliveryNightChanged {
     pub order: Order,
+    pub reference: String,
+    pub customer_name: String,
     pub previous_night: String,
     pub new_night: String,
 }
 
 impl DeliveryNightChanged {
     pub fn new(order: Order, previous_night: impl Into<String>, new_night: impl Into<String>) -> Self {
+        let reference = order.reference();
+        let customer_name = order.customer_name.clone().unwrap_or_default();
+
         Self {
             order,
+            reference,
+            customer_name,
             previous_night: previous_night.into(),
             new_night: new_night.into(),
         }
-    }
-}
-
-impl Mailable for DeliveryNightChanged {
-    fn build(&self) -> laravel::Result<Message> {
-        Ok(Message::new()
-            .subject(format!("{} moved to {}", self.order.reference(), self.new_night))
-            .view(view(
-                "mail.orders.night-changed",
-                data! {
-                    reference => self.order.reference(),
-                    customer_name => self.order.customer_name.as_deref().unwrap_or(""),
-                    previous_night => self.previous_night,
-                    new_night => self.new_night,
-                },
-            )))
     }
 }

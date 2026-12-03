@@ -5,33 +5,31 @@ use serde_json::json;
 
 use crate::http::handlers::order_page;
 use crate::models::{Drop, DropItem, DropStatus, Product};
-use crate::stock::snapshot::DropSnapshot;
+use crate::stock::snapshot::{self, DropSnapshot};
+use crate::support::fonts::FontAssets;
+use crate::support::responsive_images::ResponsiveImages;
 
-pub async fn show(Params(token): Params<String>, request: Request) -> laravel::Result<View> {
-    let mut drop = Drop::query()
-        .filter(Drop::early_access_token.eq(&token))
-        .with(Drop::items.with(DropItem::product.with(Product::bundle)))
-        .first()
-        .await?
-        .or_abort(404)?;
-
-    drop.load_missing(Drop::items.with(DropItem::product.with(Product::bundle)))
+pub async fn show(
+    mut drop: Drop,
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<View> {
+    drop.load(Drop::items.with(DropItem::product.with(Product::bundle)))
         .await?;
 
     if !drop.accepts_early_orders().await? {
         laravel::abort!(404);
     }
 
-    order_page::render_order_page(&request, Some(&drop), None, Some(&token)).await
+    let token = drop.early_access_token.clone().or_abort(404)?;
+
+    order_page::render_order_page(&request, &fonts, &images, Some(&drop), None, Some(&token)).await
 }
 
-pub async fn stock(Params(token): Params<String>) -> laravel::Result<Response> {
-    let drop = Drop::query()
-        .filter(Drop::early_access_token.eq(&token))
-        .with(Drop::items.with(DropItem::product.with(Product::bundle)))
-        .first()
-        .await?
-        .or_abort(404)?;
+pub async fn stock(mut drop: Drop) -> laravel::Result<Response> {
+    drop.load(Drop::items.with(DropItem::product.with(Product::bundle)))
+        .await?;
 
     let stock = DropSnapshot::stock_of(&drop).await?;
     let status = drop.status().await?;
@@ -43,18 +41,9 @@ pub async fn stock(Params(token): Params<String>) -> laravel::Result<Response> {
         DropStatus::Closed
     };
 
-    let opens_at = drop.opens_at.format("%Y-%m-%dT%H:%M:%SZ");
-    let closes_at = drop
-        .effective_closes_at()
-        .await?
-        .map(|ts| ts.format("%Y-%m-%dT%H:%M:%SZ"));
-
-    let now = laravel::now().timestamp();
-    let server_time = format!(
-        "{}.{:03}Z",
-        now.format("%Y-%m-%dT%H:%M:%S"),
-        now.subsec_nanosecond() / 1_000_000
-    );
+    let opens_at = snapshot::format_iso8601_zulu(drop.opens_at);
+    let closes_at = drop.effective_closes_at().await?.map(snapshot::format_iso8601_zulu);
+    let server_time = snapshot::format_iso8601_zulu_ms(laravel::now().timestamp());
 
     let payload = json!({
         "drop": {

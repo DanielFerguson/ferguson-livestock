@@ -1,10 +1,10 @@
 /**
  * Generates the responsive AVIF and WebP variants listed in resources/images/variants.json
- * into resources/images/generated/, where Vite picks them up for Vite::asset().
+ * into resources/images/generated/, where Vite bundles them for asset URL resolution.
  *
  * Each variant is resized (and cropped to `aspect` when given) to every width in `widths`.
- * The build fails if a width is larger than the cropped source, because Blade would
- * otherwise advertise a size that doesn't exist.
+ * The build fails if a width is larger than the cropped source, because Tera templates
+ * would otherwise advertise a size that doesn't exist.
  *
  * Run with: npm run images (also runs before every build)
  */

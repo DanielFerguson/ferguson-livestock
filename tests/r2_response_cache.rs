@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use app::http::middleware::marketing_response_cache::MarketingResponseCache;
-use app::http::middleware::remember_ad_campaign::RememberAdCampaign;
-use app::http::middleware::remember_meta_ad_click::RememberMetaAdClick;
+use app::http::middleware::marketing_response_cache;
+use app::http::middleware::remember_ad_campaign::remember_ad_campaign;
+use app::http::middleware::remember_meta_ad_click::remember_meta_ad_click;
 use laravel::http::{Request, StatusCode};
 use laravel::routing::Router;
 use laravel::testing::prelude::*;
@@ -13,36 +13,40 @@ static HITS: AtomicUsize = AtomicUsize::new(0);
 static REDIS_HITS: AtomicUsize = AtomicUsize::new(0);
 
 fn register_cache_routes(route: &mut Router, counter: &'static AtomicUsize) {
-    route.middleware(MarketingResponseCache).group(move |route| {
-        route.get("/", move |request: Request| async move {
-            let count = counter.fetch_add(1, Ordering::SeqCst) + 1;
-            let token = request
-                .session()
-                .map(laravel::session::Session::token)
-                .unwrap_or_default();
-            Html::raw(format!("<html><body>hits={count};csrf={token}</body></html>")).into_response()
-        });
+    route
+        .middleware(marketing_response_cache::marketing_response_cache)
+        .group(move |route| {
+            route.get("/", move |request: Request| async move {
+                let count = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                let token = request
+                    .session()
+                    .map(laravel::session::Session::token)
+                    .unwrap_or_default();
+                Html::raw(format!("<html><body>hits={count};csrf={token}</body></html>")).into_response()
+            });
 
-        route.get("/with-cookie", move || async move {
-            let count = counter.fetch_add(1, Ordering::SeqCst) + 1;
-            Html::raw(format!("<html><body>cookie_hits={count}</body></html>"))
-                .with_header("set-cookie", "visitor_secret=abc; Path=/")
-        });
+            route.get("/with-cookie", move || async move {
+                let count = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                Html::raw(format!("<html><body>cookie_hits={count}</body></html>"))
+                    .with_header("set-cookie", "visitor_secret=abc; Path=/")
+            });
 
-        route.get("/missing", move || async move {
-            counter.fetch_add(1, Ordering::SeqCst);
-            (StatusCode::NOT_FOUND, Html::raw("missing"))
-        });
+            route.get("/missing", move || async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                (StatusCode::NOT_FOUND, Html::raw("missing"))
+            });
 
-        route.post("/submit", || async { "ok" });
-    });
+            route.post("/submit", || async { "ok" });
+        });
 }
 
 fn cache_app() -> Application {
     app::testing::configure_slice()
         .with_envs([("APP_URL", SITE_URL), ("SHOP_URL", SITE_URL)])
         .with_routing(|routing, _| {
-            routing.web(|route: &mut Router| register_cache_routes(route, &HITS));
+            routing
+                .web(|route: &mut Router| register_cache_routes(route, &HITS))
+                .web(app::http::handlers::admin::routes);
         })
         .create()
 }
@@ -59,11 +63,13 @@ fn redis_cache_app() -> Application {
         ])
         .with_middleware(|middleware, _| {
             middleware.web(|web| {
-                web.append(RememberMetaAdClick).append(RememberAdCampaign);
+                web.append(remember_meta_ad_click).append(remember_ad_campaign);
             });
         })
         .with_routing(|routing, _| {
-            routing.web(|route: &mut Router| register_cache_routes(route, &REDIS_HITS));
+            routing
+                .web(|route: &mut Router| register_cache_routes(route, &REDIS_HITS))
+                .web(app::http::handlers::admin::routes);
         })
         .create()
 }
@@ -116,7 +122,7 @@ async fn caches_get_200_ignores_query_swaps_csrf_strips_cookies_and_clears_via_v
     assert_eq!(HITS.load(Ordering::SeqCst), 2);
 
     // Clearing via version key invalidates immediately
-    MarketingResponseCache::clear().await?;
+    marketing_response_cache::clear().await?;
     let third = app.get("/").await;
     third.assert_ok();
     third.assert_see("hits=3");
@@ -169,7 +175,7 @@ async fn redis_cache_serves_hits_clears_via_version_and_preserves_outer_tracking
     assert!(cached_hit.cookie("_fbc").is_some_and(|c| c.ends_with(".RedisClick_99")));
     assert!(cached_hit.cookie("fl_campaign").is_some_and(|c| c.contains("meta")));
 
-    MarketingResponseCache::clear().await?;
+    marketing_response_cache::clear().await?;
     let after_clear = app.get("/").await;
     after_clear.assert_ok();
     after_clear.assert_see("hits=2");

@@ -25,7 +25,7 @@ test('signs someone up from the home page and thanks them by name', async ({ pag
     await form.locator('button[type="submit"]').click();
 
     await page.waitForURL('**/thank-you');
-    await expect(page.locator('body')).toContainText('Thanks for joining, Sam!');
+    await expect(page.locator('body')).toContainText('Thanks for joining, Sam');
     errors.assertNoErrors();
 
     const rows = queryAll<SubscriberRow>('SELECT first_name, phone, postcode, unsubscribed_at FROM subscribers');
@@ -66,7 +66,7 @@ test('signs someone up from the order page while no drop is open', async ({ page
     await form.locator('button[type="submit"]').click();
 
     await page.waitForURL('**/thank-you');
-    await expect(page.locator('body')).toContainText('Thanks for joining, Alex!');
+    await expect(page.locator('body')).toContainText('Thanks for joining, Alex');
     errors.assertNoErrors();
 
     const rows = queryAll<SubscriberRow>('SELECT first_name, phone, postcode, unsubscribed_at FROM subscribers');

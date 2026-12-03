@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use laravel::head::{self, Robots};
 use laravel::http::Request;
 use laravel::prelude::*;
 use laravel::view::View;
@@ -9,7 +10,10 @@ use serde_json::json;
 use crate::http::handlers::pages;
 use crate::models::{Drop, DropItem, DropStatus, Product, ProductType};
 use crate::stock::snapshot::DropSnapshot;
+use crate::support::fonts::FontAssets;
+use crate::support::melbourne;
 use crate::support::money;
+use crate::support::responsive_images::ResponsiveImages;
 use crate::support::stock_label;
 
 #[derive(Clone, Debug, Serialize)]
@@ -18,6 +22,8 @@ pub struct OrderFormBox {
     pub slug: String,
     pub name: String,
     pub best_for: String,
+    pub contents: Vec<String>,
+    pub freezer_guidance: String,
     pub price: i32,
     pub price_formatted: String,
     pub per_kg_formatted: Option<String>,
@@ -30,6 +36,7 @@ pub struct OrderFormExtra {
     pub id: i64,
     pub slug: String,
     pub name: String,
+    pub description: String,
     pub price: i32,
     pub price_formatted: String,
     pub available: i32,
@@ -62,7 +69,11 @@ pub struct OrderFormItemJs {
     pub box_item: bool,
 }
 
-pub async fn show(request: Request) -> laravel::Result<View> {
+pub async fn show(
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<View> {
     let mut drop = Drop::featured().await?;
     if let Some(ref mut d) = drop {
         d.load(Drop::items.with(DropItem::product.with(Product::bundle)))
@@ -78,55 +89,53 @@ pub async fn show(request: Request) -> laravel::Result<View> {
         None
     };
 
-    render_order_page(&request, drop.as_ref(), announced_label, None).await
+    render_order_page(&request, &fonts, &images, drop.as_ref(), announced_label, None).await
 }
 
 pub(crate) async fn render_order_page(
     request: &Request,
+    fonts: &FontAssets,
+    images: &ResponsiveImages,
     drop: Option<&Drop>,
     announced_label: Option<String>,
     early_access_token: Option<&str>,
 ) -> laravel::Result<View> {
-    let mut base = pages::base_layout_data(request, &["source-sans", "cormorant"]).await?;
+    head::merge(
+        pages::page_head(
+            request,
+            "Order Beef Boxes and Cuts",
+            "Order Ferguson Livestock Murray Grey beef boxes and individual cuts when a drop is open.",
+        )
+        .robots([Robots::NoIndex, Robots::Follow]),
+    );
+
+    let mut base = pages::base_layout_data(request, fonts, images, &["source-sans", "cormorant"]);
     let is_early_access = early_access_token.is_some();
 
-    let (scripts, drop_status_url, drop_poll_ms, ad_tracking, meta_events) = match (drop, early_access_token) {
+    let (scripts, drop_status_url, drop_poll_ms_override, ad_tracking, meta_events) = match (drop, early_access_token) {
         (Some(d), Some(token)) => (
             json!(["resources/js/order-form.js"]),
             json!(format!("/early/{token}/stock")),
-            json!(10000_u64),
+            Some(10000_u64),
             json!(false),
             json!([["ViewContent", { "content_name": d.name }, null]]),
         ),
         (Some(d), None) => (
             json!(["resources/js/order-form.js"]),
             serde_json::Value::Null,
-            base["drop_poll_ms"].clone(),
+            None,
             json!(true),
             json!([["ViewContent", { "content_name": d.name }, null]]),
         ),
-        (None, _) => (
-            json!([]),
-            serde_json::Value::Null,
-            base["drop_poll_ms"].clone(),
-            json!(true),
-            json!([]),
-        ),
+        (None, _) => (json!([]), serde_json::Value::Null, None, json!(true), json!([])),
     };
 
     if let Some(obj) = base.as_object_mut() {
-        obj.insert(
-            "page_title".to_owned(),
-            json!("Shop the Current Beef Drop | Ferguson Livestock"),
-        );
-        obj.insert(
-            "page_description".to_owned(),
-            json!("Order Ferguson Livestock Murray Grey beef boxes and individual cuts when a drop is open."),
-        );
-        obj.insert("page_robots".to_owned(), json!("noindex, follow"));
         obj.insert("extra_scripts".to_owned(), scripts);
         obj.insert("drop_status_url".to_owned(), drop_status_url);
-        obj.insert("drop_poll_ms".to_owned(), drop_poll_ms);
+        if let Some(poll_ms) = drop_poll_ms_override {
+            obj.insert("drop_poll_ms".to_owned(), json!(poll_ms));
+        }
         obj.insert("ad_tracking".to_owned(), ad_tracking);
         obj.insert("meta_events".to_owned(), meta_events);
         obj.insert("announced_label".to_owned(), json!(announced_label));
@@ -189,16 +198,14 @@ async fn build_order_form_data(drop: &Drop, early_access_token: Option<&str>) ->
                 .map(|b| i32::from(b.weight_kg))
                 .unwrap_or(0);
             let per_kg_formatted = (weight > 0).then(|| money::per_kg(item.price / weight));
+            let details = item.product.box_details.as_ref();
             OrderFormBox {
                 id: item.id,
                 slug: item.product.slug.clone(),
                 name: item.product.name.clone(),
-                best_for: item
-                    .product
-                    .box_details
-                    .as_ref()
-                    .map(|b| b.best_for.clone())
-                    .unwrap_or_default(),
+                best_for: details.map(|b| b.best_for.clone()).unwrap_or_default(),
+                contents: details.map(|b| b.contents.clone()).unwrap_or_default(),
+                freezer_guidance: details.map(|b| b.freezer_guidance.clone()).unwrap_or_default(),
                 price: item.price,
                 price_formatted: money::format(item.price),
                 per_kg_formatted,
@@ -217,6 +224,7 @@ async fn build_order_form_data(drop: &Drop, early_access_token: Option<&str>) ->
                 id: item.id,
                 slug: item.product.slug.clone(),
                 name: item.product.name.clone(),
+                description: item.product.description.clone(),
                 price: item.price,
                 price_formatted: money::format(item.price),
                 available,
@@ -265,7 +273,7 @@ async fn build_order_form_data(drop: &Drop, early_access_token: Option<&str>) ->
         .collect();
 
     let opens_at_iso = drop.opens_at.format("%Y-%m-%dT%H:%M:%SZ");
-    let opens_at_formatted = pages::format_melbourne_datetime(&drop.opens_at);
+    let opens_at_formatted = melbourne::long_datetime(drop.opens_at);
 
     let items_js_json = serde_json::to_string(&items_js)?;
 

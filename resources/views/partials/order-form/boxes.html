@@ -4,32 +4,48 @@
     <div class="clear-both grid gap-3">
         {% for box in drop.boxes %}
             {# A sold-out box is left off the list, and comes back if stock frees up while the page is open. #}
-            <label
-                class="flex cursor-pointer items-center gap-4 border border-forest/15 p-4 has-checked:border-sage has-checked:bg-mint/10"
+            <div
+                class="border border-forest/15 has-[input:checked]:border-sage has-[input:checked]:bg-mint/10"
                 data-item-row="{{ box.id }}"
                 data-item-kind="box"
                 {% if box.available < 1 %}hidden{% endif %}
             >
-                <input
-                    type="radio"
-                    name="box"
-                    value="{{ box.id }}"
-                    class="h-5 w-5 accent-sage"
-                    data-box-radio
-                    {% if box.available < 1 %}disabled{% endif %}
-                >
-                <span class="flex-1">
-                    <span class="block font-semibold text-forest">{{ box.name }}</span>
-                    <span class="block text-sm text-gray-600">{{ box.best_for }}</span>
-                </span>
-                <span class="text-right">
-                    <span class="block font-bold text-forest">{{ box.price_formatted }}</span>
-                    {% if box.per_kg_formatted is not none %}
-                        <span class="block text-xs text-sage">{{ box.per_kg_formatted }}</span>
-                    {% endif %}
-                    <span class="block text-sm text-gray-700" data-drop-stock="{{ box.slug }}">{{ box.stock_label }}</span>
-                </span>
-            </label>
+                <label class="flex cursor-pointer items-center gap-4 p-4">
+                    <input
+                        type="radio"
+                        name="box"
+                        value="{{ box.id }}"
+                        class="h-5 w-5 accent-sage"
+                        data-box-radio
+                        {% if box.available < 1 %}disabled{% endif %}
+                    >
+                    <span class="flex-1">
+                        <span class="block font-semibold text-forest">{{ box.name }}</span>
+                        <span class="block text-sm text-gray-600">{{ box.best_for }}</span>
+                    </span>
+                    <span class="text-right">
+                        <span class="block font-bold text-forest">{{ box.price_formatted }}</span>
+                        {% if box.per_kg_formatted is not none %}
+                            <span class="block text-xs text-sage">{{ box.per_kg_formatted }}</span>
+                        {% endif %}
+                        <span class="block text-sm text-gray-700" data-drop-stock="{{ box.slug }}">{{ box.stock_label }}</span>
+                    </span>
+                </label>
+
+                {% if box.contents|length > 0 %}
+                    <details class="border-t border-forest/10 px-4 py-2.5 text-sm text-gray-700">
+                        <summary class="cursor-pointer font-semibold text-sage hover:text-forest">What’s in the {{ box.name }}?</summary>
+                        <ul class="mt-2.5 list-disc space-y-1 pl-5">
+                            {% for item in box.contents %}
+                                <li>{{ item }}</li>
+                            {% endfor %}
+                        </ul>
+                        {% if box.freezer_guidance %}
+                            <p class="mt-2 text-xs text-gray-600">{{ box.freezer_guidance }} Packed fresh and vacuum-sealed, never frozen.</p>
+                        {% endif %}
+                    </details>
+                {% endif %}
+            </div>
         {% endfor %}
 
         <p class="text-gray-700" data-no-boxes-left {% if drop.any_box_left %}hidden{% endif %}>The boxes have sold out. Extras can still be ordered below.</p>

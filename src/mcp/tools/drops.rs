@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::actions::drops::{self, SaveDropInput, SetDropItemInput};
-use crate::actions::preflight::RunDropPreflight;
+use crate::actions::preflight;
 use crate::actions::products::{self, SaveProductInput};
 use crate::mcp::support::{
     ConfirmationTokens, Presenter, destructive_annotations, non_destructive_annotations, parse_melbourne_datetime,
@@ -755,7 +755,7 @@ async fn run_drop_preflight(
     let actor = token_from_context(&ctx);
 
     run_audited_change("run-drop-preflight", &raw, actor.as_ref(), || async {
-        let report = RunDropPreflight::run(&mut drop).await?;
+        let report = preflight::run(&mut drop).await?;
         Ok(report)
     })
     .await
@@ -793,7 +793,7 @@ async fn prepare_publish_drop(
         }));
     }
 
-    let report = RunDropPreflight::run(&mut drop)
+    let report = preflight::run(&mut drop)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
     drop.refresh()

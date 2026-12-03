@@ -14,6 +14,4 @@ pub fn routes(route: &mut Router) {
             route.post("/status", webhooks_twilio::status);
             route.post("/inbound", webhooks_twilio::inbound);
         });
-
-    route.fallback(async || laravel::abort(404));
 }

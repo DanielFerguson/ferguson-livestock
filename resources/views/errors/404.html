@@ -1,18 +1,11 @@
 {# A missing page's address can still hold a secret, like an old order link's, so Meta's pixel stays off. #}
 {%- extends "layouts.app" -%}
 {%- from "components.error-page" import error_page -%}
-{%- block title %}Page Not Found | Ferguson Livestock{% endblock -%}
-{%- block og_title %}Page Not Found | Ferguson Livestock{% endblock -%}
-{%- block twitter_title %}Page Not Found | Ferguson Livestock{% endblock -%}
-{%- block description %}The page you were looking for could not be found.{% endblock -%}
-{%- block og_description %}The page you were looking for could not be found.{% endblock -%}
-{%- block twitter_description %}The page you were looking for could not be found.{% endblock -%}
-{%- block robots %}noindex, follow{% endblock -%}
 {%- block tracking %}<meta name="referrer" content="strict-origin">{% endblock -%}
 {%- block content -%}
     {{ error_page(
         "404 · Wrong paddock",
         "This page has wandered off.",
-        "Head back home, browse the current beef drop, or get in touch with Daniel and Tahlia if you need a hand."
+        "Head back home, browse the current beef drop, or get in touch with Dan and Tahlia if you need a hand."
     ) }}
 {%- endblock -%}

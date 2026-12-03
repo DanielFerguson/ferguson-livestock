@@ -16,11 +16,9 @@
         {% endif %}
     </p>
     <p data-drop-show="sold_out" {% if state != "sold_out" %}hidden{% endif %}>
-        <span class="font-semibold text-mint-light">Boxes have sold out</span>
-        {% if not on_order_page %}
-            <span aria-hidden="true">·</span>
-            <a href="{{ url('/order') }}" class="{{ link }}">See what’s left</a>
-        {% endif %}
+        <span class="font-semibold text-mint-light">This drop has sold out</span>
+        <span aria-hidden="true">·</span>
+        <a href="{{ waitlist_url }}" class="{{ link }}">Join the wait list</a>
         {% if announced_label is not none %}
             <span data-drop-announced><span aria-hidden="true">·</span> Next drop {{ announced_label }}</span>
         {% endif %}

@@ -10,11 +10,11 @@ use rmcp::{ErrorData, RoleServer, schemars};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::actions::conversations::{OrderConfirmationTexts, OrderTextsPreview};
+use crate::actions::order_texts::{self, OrderTextsPreview};
 use crate::actions::orders::{
     CashAddressInput, RecordCashOrderInput, give_free_items, record_cash, take_back_free_item,
 };
-use crate::checkout::order_payments::OrderPayments;
+use crate::checkout::order_payments;
 use crate::config::services::TwilioConfig;
 use crate::mcp::support::{
     ConfirmationTokens, McpAudit, OrderReference, Presenter, destructive_annotations, non_destructive_annotations,
@@ -378,7 +378,7 @@ async fn mark_order_fulfilled(
 
     let mut order = matches.into_iter().next().expect("checked len == 1");
 
-    if !OrderPayments::mark_fulfilled(&mut order)
+    if !order_payments::mark_fulfilled(&mut order)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
     {
@@ -506,7 +506,7 @@ async fn mark_cash_received(
 
     let mut order = matches.into_iter().next().expect("checked len == 1");
 
-    if !OrderPayments::mark_cash_received(&mut order)
+    if !order_payments::mark_cash_received(&mut order)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
     {
@@ -554,7 +554,7 @@ async fn cancel_cash_order(
 
     let mut order = matches.into_iter().next().expect("checked len == 1");
 
-    if !OrderPayments::cancel_cash_order(&mut order)
+    if !order_payments::cancel_cash_order(&mut order)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
     {
@@ -700,7 +700,7 @@ async fn prepare_order_texts(
         ));
     };
 
-    let preview = OrderConfirmationTexts::preview(&drop)
+    let preview = order_texts::preview(&drop)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
 
@@ -800,7 +800,7 @@ async fn send_order_texts(
         );
     }
 
-    let preview = OrderConfirmationTexts::preview(&drop)
+    let preview = order_texts::preview(&drop)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
     let actor = token_from_context(&ctx);
@@ -821,7 +821,7 @@ async fn send_order_texts(
         );
     }
 
-    let people = OrderConfirmationTexts::send_now(&drop)
+    let people = order_texts::send_now(&drop)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
 

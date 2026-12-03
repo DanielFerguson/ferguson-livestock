@@ -2,19 +2,18 @@ use laravel::auth::Authenticated;
 use laravel::container::Inject;
 use laravel::http::{Json, Request, Response};
 use laravel::prelude::*;
-use serde::Deserialize;
 
 use crate::models::{PushSubscription, User};
 use crate::services::web_push::{AdminPush, WebPushService};
 
-#[derive(Debug, Deserialize)]
+#[laravel::input]
 #[serde(rename_all = "camelCase")]
 pub struct PushKeysInput {
     pub p256dh: Option<String>,
     pub auth: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[laravel::input]
 #[serde(rename_all = "camelCase")]
 pub struct StorePushSubscriptionInput {
     pub endpoint: Option<String>,
@@ -22,15 +21,14 @@ pub struct StorePushSubscriptionInput {
     pub content_encoding: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[laravel::input]
+#[derive(Default)]
 pub struct DeletePushSubscriptionInput {
     pub endpoint: Option<String>,
 }
 
 pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    let Ok(payload) =
-        serde_json::from_slice::<StorePushSubscriptionInput>(request.content().map(AsRef::as_ref).unwrap_or(&[]))
-    else {
+    let Ok(payload) = request.json::<StorePushSubscriptionInput>() else {
         return Ok(saved_false());
     };
 
@@ -65,9 +63,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    let payload: DeletePushSubscriptionInput =
-        serde_json::from_slice(request.content().map(AsRef::as_ref).unwrap_or(&[]))
-            .unwrap_or(DeletePushSubscriptionInput { endpoint: None });
+    let payload = request.json::<DeletePushSubscriptionInput>().unwrap_or_default();
     if let Some(endpoint) = payload.endpoint.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
         PushSubscription::delete_for_user_by_endpoint(&user, endpoint).await?;
     }

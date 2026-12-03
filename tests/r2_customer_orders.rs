@@ -1,5 +1,5 @@
 use app::http::handlers::{customer_orders, pages};
-use app::http::middleware::prevent_indexing::PreventIndexing;
+use app::http::middleware::prevent_indexing::prevent_indexing;
 use app::mail::delivery_night_changed::DeliveryNightChanged;
 use app::mail::new_feedback::NewFeedbackNotification;
 use app::mail::order_confirmation::OrderConfirmation;
@@ -15,14 +15,17 @@ use laravel::time::ToSpan;
 const SITE_URL: &str = "https://fergusonlivestock.com.au";
 
 fn register_order_portal_routes(route: &mut Router) {
-    route.middleware(PreventIndexing).group(|route| {
+    route.middleware(prevent_indexing).group(|route| {
         route.get("/", pages::home);
         route.get("/farm", pages::farm);
-        route.get("/orders/{token}", customer_orders::show);
-        route.post("/orders/{token}/night", customer_orders::change_night);
-        route.post("/orders/{token}/email", customer_orders::resend_email);
-        route.post("/orders/{token}/feedback", customer_orders::leave_feedback);
-        route.post("/orders/{token}/arrived", customer_orders::announce_arrival);
+        route.get("/orders/{order:access_token}", customer_orders::show);
+        route.post("/orders/{order:access_token}/night", customer_orders::change_night);
+        route.post("/orders/{order:access_token}/email", customer_orders::resend_email);
+        route.post("/orders/{order:access_token}/feedback", customer_orders::leave_feedback);
+        route.post(
+            "/orders/{order:access_token}/arrived",
+            customer_orders::announce_arrival,
+        );
     });
 }
 
@@ -34,7 +37,9 @@ fn portal_app() -> Application {
             ("SHOP_ADMIN_EMAIL", "daniel@fergusonlivestock.com.au"),
         ])
         .with_routing(|routing, _| {
-            routing.web(register_order_portal_routes);
+            routing
+                .web(register_order_portal_routes)
+                .web(app::http::handlers::admin::routes);
         })
         .create()
 }
@@ -120,6 +125,12 @@ async fn customer_order_portal_renders_no_store_noindex_and_also_in_text(app: Ap
     response.assert_ok();
     response.assert_header("cache-control", "private, no-store");
     response.assert_header("x-robots-tag", "noindex, nofollow");
+    response
+        .assert_head()
+        .title(&format!("Your order {} | Ferguson Livestock", order.reference()))
+        .meta("description", "Your Ferguson Livestock order.")
+        .meta("robots", "noindex, nofollow")
+        .meta("referrer", "strict-origin");
     response.assert_see("<meta name=\"referrer\" content=\"strict-origin\">");
     response.assert_see(&order.reference());
     response.assert_see(&sibling.reference());

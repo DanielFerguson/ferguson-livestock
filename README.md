@@ -6,7 +6,7 @@ The public website and stock-aware ordering experience for Ferguson Livestock, a
 
 ![Murray Grey cattle at Ferguson Livestock](resources/images/cows-1.webp)
 
-> **Live:** this Laravel app serves [fergusonlivestock.com.au](https://fergusonlivestock.com.au) from Laravel Cloud. It replaced the earlier Astro site, and every existing URL was kept.
+> **Live:** this Laravel for Rust app serves [fergusonlivestock.com.au](https://fergusonlivestock.com.au) from Laravel Cloud. It replaced the earlier Astro site, and every existing URL was kept.
 
 ## About the project
 
@@ -52,13 +52,13 @@ Stripe webhooks are stored and de-duplicated by event ID, and a scheduled sweep 
 
 | Area | Tools |
 | --- | --- |
-| Framework | Laravel 13 on PHP 8.5 |
-| Front end | Blade, Tailwind CSS 4 and Vite, with self-hosted fonts |
-| Database, cache and queue | Postgres, Redis (Laravel Valkey in production) and Laravel Cloud's managed queue |
-| Admin | Filament 5, with required two-factor sign-in |
+| Framework | Laravel for Rust (`laravel-rust` 0.1.4, Rust edition 2024) |
+| Front end | Tera templates for the storefront, Inertia v3 + React 19 + TypeScript for the admin, Tailwind CSS 4 and Vite (Vite Plus), with self-hosted fonts |
+| Database, cache and queue | Postgres and Redis |
+| Admin | Inertia + React admin with WebAuthn passkeys, recovery codes, Web Push notifications and an MCP server |
 | Payments | Stripe Checkout and signed webhooks |
-| Wait list and SMS | Built-in subscriber list and broadcasts, sent through Twilio with signed webhooks |
-| Tests and static analysis | Pest 5 (including browser tests with Playwright), Larastan and Pint |
+| Wait list and SMS | Built-in subscriber list, conversations and broadcasts, sent through Twilio with signed webhooks |
+| Tests and static analysis | Rust integration & concurrency tests (`cargo test`), Playwright E2E tests, Clippy, rustfmt, TypeScript (`tsc`) and Vite Plus (`vp check`) |
 | Social image | Satori, Resvg and Sharp |
 | Hosting | Laravel Cloud (Sydney) |
 
@@ -66,65 +66,68 @@ Stripe webhooks are stored and de-duplicated by event ID, and a scheduled sweep 
 
 ### Prerequisites
 
-- PHP 8.4 or newer with the `pdo_pgsql`, `redis`, `intl` and `sockets` extensions, and Composer
+- Rust toolchain (`rust-version = "1.99"`, with `clippy` and `rustfmt`) and the `laravel` CLI (or `cargo run --`)
 - Node 24 and npm
-- Postgres and Redis ([Laravel Herd](https://herd.laravel.com) provides both)
+- Postgres and Redis (`psql` CLI is also used by the E2E helpers)
 
 ### Setup
 
 ```sh
 git clone https://github.com/DanielFerguson/ferguson-livestock.git
 cd ferguson-livestock
-composer install
 npm install
 cp .env.example .env
-php artisan key:generate
+cargo run -- key:generate
 createdb ferguson_livestock && createdb ferguson_livestock_testing
-php artisan migrate --seed
-composer run dev
+cargo run -- migrate --seed
+npm run dev
 ```
 
-`composer run dev` starts the app, queue worker, log tail and Vite together. The site is available at `http://localhost:8000`.
+`npm run dev` builds the responsive images and starts the Rust HTTP server, queue worker and Vite dev server together. The site is available at `http://localhost:8000`.
 
-`.env.example` is set up for Herd's Postgres (user `root`, no password) and Redis. Seeding adds the products and an open demo drop. Mail goes to the log. Stripe keys are only needed for the admin's price checks, and Twilio credentials only for sending real texts (the tests use fakes for both). Use test-mode keys locally and never commit a populated `.env` file.
+`.env.example` is set up for local Postgres (user `root`, no password) and Redis. In `local`, seeding adds the products, the admin user (for `SHOP_ADMIN_EMAIL`) and an open demo drop. Mail goes to the log. Stripe keys are only needed for the admin's price checks, and Twilio credentials only for sending real texts (the tests use fakes for both). Use test-mode keys locally and never commit a populated `.env` file.
 
 ### Admin
 
-The admin lives at `http://localhost:8000/admin`. Set `SHOP_ADMIN_EMAIL` in `.env`, then create that user:
+The admin lives at `http://localhost:8000/admin`. Set `SHOP_ADMIN_EMAIL` in `.env`, then create or update that user:
 
 ```sh
-php artisan make:filament-user
+cargo run -- admin:enroll --recovery-codes
 ```
 
-On first sign-in, Filament asks you to set up an authenticator app. Only the `SHOP_ADMIN_EMAIL` account can sign in.
+Only the `SHOP_ADMIN_EMAIL` account can sign in, verified with a WebAuthn passkey or single-use recovery code.
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `composer run dev` | Start the app, queue worker, logs and Vite |
-| `npm run build` | Build the responsive images, then the production CSS and fonts |
-| `npm run images` | Regenerate the AVIF/WebP variants in `resources/images/variants.json` |
-| `vendor/bin/pest --testsuite=Unit,Feature` | Run the unit and feature tests (add `--parallel` for speed) |
-| `vendor/bin/pest --testsuite=Browser` | Run the browser tests; needs `npm run build` and `npx playwright install chromium` first |
-| `vendor/bin/phpstan analyse` | Static analysis with Larastan |
-| `vendor/bin/pint` | Format PHP code |
+| `npm run dev` | Build responsive images and start the Rust server, queue worker and Vite dev server |
+| `npm run build` | Build the responsive images, then the production CSS, JS and fonts |
+| `npm run images` | Regenerate the AVIF/WebP variants in `resources/images/generated/` from `resources/images/variants.json` |
+| `cargo test` | Run the Rust unit, feature and concurrency tests |
+| `npx playwright test` | Run the Playwright E2E tests; needs `npm run build` and `npx playwright install chromium` first |
+| `cargo clippy --all-targets` | Lint Rust code |
+| `cargo fmt` | Format Rust code |
+| `npm run types:check` | Typecheck TypeScript |
+| `npm run check` | Lint and format-check frontend and E2E files with Vite Plus |
 | `npm run og-image` | Regenerate `public/og-image.jpg` (pass `-- <path>` to preview elsewhere) |
 
-CI runs linting, static analysis, the unit and feature tests against Postgres 18, and the browser tests on every pull request.
+CI runs `cargo fmt --check`, `cargo clippy`, `npm run types:check`, `npx vp check`, `cargo test` against Postgres 18 and Redis 7, and the Playwright E2E tests + `site:check` on every pull request.
 
 ## Project structure
 
 ```text
-app/                  Application code (models, Filament admin, payments, actions, support classes)
-config/shop.php       Business facts, brand copy and navigation
-config/catalogue.php  Starting product data for ProductSeeder, with suggested prices for the demo drop
-resources/views/      Blade layouts, components and pages
-resources/css/        Tailwind entry point and design tokens
+src/                  Rust application code (app config, handlers, models, actions, jobs, workflows, MCP)
+src/config/           Application configuration structs, business facts and starting product catalogue
+src/routes/           Web, API, channel and MCP route definitions
+database/             SQL migrations, schema snapshots and seeders
+resources/views/      Tera layouts, components, mail, sitemaps and public storefront pages
+resources/js/         Inertia React admin pages, components, layouts and storefront scripts
+resources/css/        Tailwind CSS 4 entry points (app.css, admin.css) and design tokens
 resources/fonts/      Self-hosted fonts (SIL Open Font License)
 resources/images/     Source photography, logo and variants.json (generated/ is built)
-routes/               Web routes
-tests/                Pest unit, feature, browser and architecture tests
+tests/                Rust integration, feature and concurrency tests
+e2e/                  Playwright browser end-to-end tests and helpers
 scripts/              Responsive image and social image generation
 docs/                 Product decisions, implementation plans and source facts
 public/               Icons, social artwork and crawler configuration

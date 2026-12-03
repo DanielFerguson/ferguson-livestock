@@ -1,9 +1,11 @@
+use laravel::config::Section;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::task;
 use serde::Serialize;
 
 use crate::config::services::MetaConfig;
-use crate::models::{Drop, DropItem, Subscriber};
+use crate::models::{Drop, DropItem, OrderItem, Subscriber};
 use crate::sms::conversation_list::ConversationList;
 use crate::stock::sales::DropSales;
 use crate::support::meta::MetaAdResults;
@@ -51,54 +53,42 @@ pub struct MetaAdsOverviewProp {
     pub revenue_formatted: String,
 }
 
-pub async fn show() -> laravel::Result<Page> {
-    let featured = Drop::featured().await?;
+#[laravel::auth::page(home)]
+pub async fn show(meta: Section<MetaConfig>) -> laravel::Result<Page> {
+    let (featured, subscribed, attention_count, sign_ups) = task::try_join!(
+        Drop::featured(),
+        Subscriber::query().filter(Subscriber::subscribed()).count(),
+        ConversationList::attention_count(),
+        MetaAdResults::sign_ups(),
+    )?;
 
-    let drop_stats = if let Some(mut drop) = featured.clone() {
-        drop.load_missing(Drop::items.with(DropItem::product)).await?;
-        let mut items = drop.items.to_vec();
-        items.sort_by_key(|item| item.id);
-
-        let mut rows = Vec::with_capacity(items.len());
-        for item in &items {
-            let sales = DropSales::for_item(item).await?;
-            rows.push(DropItemStatRow {
-                id: item.id,
-                product_name: item.product.name.clone(),
-                sold: sales.sold,
-                given_away: sales.given_away,
-                at_checkout: sales.at_checkout,
-                left: sales.left,
-                revenue_cents: sales.revenue,
-                revenue_formatted: money::format(sales.revenue),
-            });
-        }
-
-        CurrentDropStatsProp {
-            drop_id: Some(drop.id),
-            drop_name: Some(drop.name),
-            items: rows,
-        }
-    } else {
-        CurrentDropStatsProp {
-            drop_id: None,
-            drop_name: None,
-            items: Vec::new(),
-        }
-    };
-
-    let subscribed = Subscriber::query().filter(Subscriber::subscribed()).count().await?;
-    let attention_count = ConversationList::attention_count().await?;
     let texts_overview = TextsOverviewProp {
         subscribed,
         attention_count,
     };
 
-    let sign_ups = MetaAdResults::sign_ups().await?;
-    let meta_visible = laravel::config().section::<MetaConfig>().pixel_enabled() || sign_ups.sign_ups > 0;
+    let meta_visible = meta.pixel_enabled() || sign_ups.sign_ups > 0;
+
+    let (drop_stats, drop_meta) = match featured.as_ref() {
+        Some(drop) => task::try_join!(load_drop_stats(drop.clone()), async {
+            if meta_visible {
+                MetaAdResults::for_drop(drop).await.map(Some)
+            } else {
+                Ok(None)
+            }
+        })?,
+        None => (
+            CurrentDropStatsProp {
+                drop_id: None,
+                drop_name: None,
+                items: Vec::new(),
+            },
+            None,
+        ),
+    };
+
     let meta_ads = if meta_visible {
-        if let Some(ref drop) = featured {
-            let drop_summary = MetaAdResults::for_drop(drop).await?;
+        if let (Some(drop), Some(drop_summary)) = (featured.as_ref(), drop_meta) {
             MetaAdsOverviewProp {
                 visible: true,
                 sign_ups: sign_ups.sign_ups,
@@ -147,4 +137,33 @@ pub async fn show() -> laravel::Result<Page> {
             metaAdsOverview => meta_ads,
         },
     ))
+}
+
+async fn load_drop_stats(mut drop: Drop) -> laravel::Result<CurrentDropStatsProp> {
+    drop.load_missing(Drop::items.with((DropItem::product, DropItem::order_items.with(OrderItem::order))))
+        .await?;
+
+    let mut items = drop.items.to_vec();
+    items.sort_by_key(|item| item.id);
+
+    let mut rows = Vec::with_capacity(items.len());
+    for item in &items {
+        let sales = DropSales::for_item(item).await?;
+        rows.push(DropItemStatRow {
+            id: item.id,
+            product_name: item.product.name.clone(),
+            sold: sales.sold,
+            given_away: sales.given_away,
+            at_checkout: sales.at_checkout,
+            left: sales.left,
+            revenue_cents: sales.revenue,
+            revenue_formatted: money::format(sales.revenue),
+        });
+    }
+
+    Ok(CurrentDropStatsProp {
+        drop_id: Some(drop.id),
+        drop_name: Some(drop.name),
+        items: rows,
+    })
 }

@@ -1,6 +1,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::auth::{Auth, Authenticated};
+use laravel::config::Section;
 use laravel::http::{Json, Redirect, Request, Response};
 use laravel::inertia::{self, Inertia, Page, props};
 use laravel::model::update;
@@ -12,6 +13,7 @@ use url::Url;
 use webauthn_rs::prelude::{Passkey, PasskeyAuthentication, PublicKeyCredential, Webauthn, WebauthnBuilder};
 
 use crate::config::shop;
+use crate::http::handlers::admin::dashboard;
 use crate::http::middleware::require_passkey::PASSKEY_VERIFIED_SESSION_KEY;
 use crate::models::{User, WebauthnCredential};
 
@@ -48,7 +50,8 @@ pub struct RecoveryCodeInput {
     pub code: String,
 }
 
-pub async fn show_login(request: Request) -> laravel::Result<Page> {
+#[laravel::auth::page(login)]
+pub async fn show_login(shop: Section<shop::ShopConfig>, request: Request) -> laravel::Result<Page> {
     let admin = User::admin().await?;
     let has_passkeys = match admin.as_ref() {
         Some(user) => {
@@ -60,11 +63,7 @@ pub async fn show_login(request: Request) -> laravel::Result<Page> {
         None => false,
     };
 
-    let default_email = laravel::config()
-        .section::<shop::ShopConfig>()
-        .admin_email
-        .clone()
-        .unwrap_or_default();
+    let default_email = shop.admin_email.clone().unwrap_or_default();
 
     let status = request.session().ok().and_then(|s| s.get::<String>("status"));
 
@@ -101,10 +100,10 @@ pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel
     session.forget(PASSKEY_VERIFIED_SESSION_KEY);
 
     if laravel::config().app.env.is_local() {
-        return Ok(Redirect::intended(crate::http::handlers::admin::dashboard::show, ()));
+        return Ok(Redirect::intended(dashboard::show, ()));
     }
 
-    Ok(Redirect::to("/admin/auth/challenge"))
+    Ok(redirect!(show_challenge))
 }
 
 pub async fn passkey_login_options(input: ValidRequest<PasskeyLoginOptionsInput>) -> laravel::Result<Response> {
@@ -166,9 +165,7 @@ pub async fn passkey_login_verify(auth: Auth<User>, request: Request) -> laravel
     rate_limit::check(&key, limit).await??;
     rate_limit::hit(&key, limit).await?;
 
-    let Ok(credential) =
-        serde_json::from_slice::<PublicKeyCredential>(request.content().map(AsRef::as_ref).unwrap_or(&[]))
-    else {
+    let Some(credential) = parse_credential(&request) else {
         return Ok(json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Invalid passkey credential.",
@@ -222,7 +219,7 @@ pub async fn show_challenge(Authenticated(user): Authenticated<User>, request: R
             .and_then(|s| s.get::<i64>(PASSKEY_VERIFIED_SESSION_KEY))
             .is_some()
     {
-        return Ok(Redirect::to("/admin").into_response());
+        return Ok(redirect!(dashboard::show).into_response());
     }
 
     let has_passkeys = WebauthnCredential::query()
@@ -271,9 +268,7 @@ pub async fn challenge_options(
 }
 
 pub async fn challenge_verify(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    let Ok(credential) =
-        serde_json::from_slice::<PublicKeyCredential>(request.content().map(AsRef::as_ref).unwrap_or(&[]))
-    else {
+    let Some(credential) = parse_credential(&request) else {
         return Ok(json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "Invalid passkey credential.",
@@ -329,7 +324,7 @@ pub async fn verify_recovery_code(
 
     inertia::flash("toast", "Signed in with a recovery code.")?;
 
-    Ok(Redirect::to("/admin"))
+    Ok(Redirect::intended(dashboard::show, ()))
 }
 
 pub async fn logout(auth: Auth<User>, inertia: Inertia, request: Request) -> laravel::Result<Redirect> {
@@ -340,7 +335,7 @@ pub async fn logout(auth: Auth<User>, inertia: Inertia, request: Request) -> lar
     auth.logout().await?;
     inertia.clear_history();
 
-    Ok(Redirect::to("/admin/login"))
+    Ok(redirect!(show_login))
 }
 
 pub(crate) fn build_webauthn(request: &Request) -> laravel::Result<Webauthn> {
@@ -418,8 +413,10 @@ async fn update_used_credential(
     Ok(())
 }
 
-pub async fn redirect_after_challenge() -> Redirect {
-    Redirect::to("/admin")
+fn parse_credential(request: &Request) -> Option<PublicKeyCredential> {
+    let value: serde_json::Value = request.json().ok()?;
+
+    serde_json::from_value(value).ok()
 }
 
 fn json_error(status: StatusCode, message: &str) -> Response {

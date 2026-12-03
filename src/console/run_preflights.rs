@@ -2,9 +2,9 @@ use laravel::console::{Console, command};
 use laravel::prelude::*;
 use laravel::time::ToSpan;
 
-use crate::actions::preflight::{CheckDropBeforeItOpens, MINUTES_BEFORE_OPENING};
-use crate::jobs::run_drop_preflight::{LOOKAHEAD_MINUTES, RunDropPreflightWhenDue};
+use crate::actions::preflight::{self, MINUTES_BEFORE_OPENING};
 use crate::models::Drop;
+use crate::workflows::drop_preflight::{DropPreflightWorkflow, LOOKAHEAD_MINUTES};
 
 /// Check drops opening in the next 10 minutes, and time a check for those opening within the hour.
 #[command("drops:preflight")]
@@ -25,11 +25,11 @@ pub async fn run_preflights(console: &mut Console) -> laravel::Result<()> {
 
     for mut drop in upcoming {
         if drop.opens_at > due_cutoff {
-            RunDropPreflightWhenDue::time_for(&drop).await?;
+            DropPreflightWorkflow::time_for(&drop).await?;
             continue;
         }
 
-        if CheckDropBeforeItOpens::run(&mut drop).await? {
+        if preflight::check_before_opening(&mut drop).await? {
             console.info(format!("Checked {}.", drop.name));
         }
     }

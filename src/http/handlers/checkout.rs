@@ -1,21 +1,24 @@
 use std::collections::BTreeMap;
 
+use laravel::head::{self, Robots};
 use laravel::http::{Redirect, Request, Response, StatusCode};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 use laravel::view::view;
 use serde_json::json;
 
-use crate::checkout::order_payments::OrderPayments;
-use crate::checkout::start::{CheckoutRequest, StartCheckout};
-use crate::http::handlers::pages;
+use crate::checkout::order_payments;
+use crate::checkout::start::{self as checkout_start, CheckoutRequest};
+use crate::http::handlers::{early_access, order_page, pages};
 use crate::models::{DeliveryMethod, Drop, DropItem, Order, OrderItem, OrderStatus, ProductType};
 use crate::services::PaymentGateway;
 use crate::stock::ledger::StockLedger;
 use crate::support::ad_campaign::AdCampaign;
 use crate::support::errors::DomainError;
+use crate::support::fonts::FontAssets;
 use crate::support::meta::MetaVisitor;
 use crate::support::money;
+use crate::support::responsive_images::ResponsiveImages;
 
 const CANCELLED_NOTICE: &str = "Your order was cancelled and nothing was charged.";
 
@@ -42,8 +45,8 @@ pub struct CheckoutInput {
 }
 
 #[laravel::query]
-struct SessionQuery {
-    session_id: Option<String>,
+pub struct SessionQuery {
+    pub session_id: Option<String>,
 }
 
 pub async fn store(request: Request) -> laravel::Result<Response> {
@@ -90,18 +93,20 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         either_night,
     };
 
-    match StartCheckout::run(checkout_request).await {
+    match checkout_start::run(checkout_request).await {
         Ok(redirect_url) => Ok(Json(json!({ "redirect_url": redirect_url })).into_response()),
         Err(error) => map_checkout_error(error, &input, &quantities).await,
     }
 }
 
-pub async fn cancel(request: Request) -> laravel::Result<Redirect> {
-    let query: SessionQuery = request.query().await?;
+pub async fn cancel(
+    Query(query): Query<SessionQuery>,
+    gateway: Inject<dyn PaymentGateway>,
+) -> laravel::Result<Redirect> {
     let session_id = query.session_id.as_deref().unwrap_or("");
 
     let Some(mut order) = find_order_by_session(session_id).await? else {
-        return Ok(Redirect::to("/order"));
+        return Ok(redirect!(order_page::show));
     };
 
     if order.status != OrderStatus::Pending {
@@ -110,11 +115,10 @@ pub async fn cancel(request: Request) -> laravel::Result<Redirect> {
                 .await?
                 .with("checkout.notice", CANCELLED_NOTICE))
         } else {
-            Ok(Redirect::to(format!("/order-confirmed?session_id={session_id}")))
+            Ok(redirect!(confirmed, session_id = session_id))
         };
     }
 
-    let gateway = laravel::resolve::<dyn PaymentGateway>().await?;
     let session = match gateway.expire_checkout_session(session_id).await {
         Ok(session) => session,
         Err(err)
@@ -128,10 +132,10 @@ pub async fn cancel(request: Request) -> laravel::Result<Redirect> {
         Err(err) => return Err(err),
     };
 
-    OrderPayments::apply(&mut order, &session).await?;
+    order_payments::apply(&mut order, &session).await?;
 
     if session.is_paid() || session.is_awaiting_payment() {
-        return Ok(Redirect::to(format!("/order-confirmed?session_id={session_id}")));
+        return Ok(redirect!(confirmed, session_id = session_id));
     }
 
     Ok(back_to_order_page(&order)
@@ -139,19 +143,23 @@ pub async fn cancel(request: Request) -> laravel::Result<Redirect> {
         .with("checkout.notice", CANCELLED_NOTICE))
 }
 
-pub async fn confirmed(request: Request) -> laravel::Result<Response> {
-    let query: SessionQuery = request.query().await?;
+pub async fn confirmed(
+    Query(query): Query<SessionQuery>,
+    gateway: Inject<dyn PaymentGateway>,
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<Response> {
     let session_id = query.session_id.as_deref().unwrap_or("");
 
     let Some(mut order) = find_order_by_session(session_id).await? else {
-        return Ok(Redirect::to("/order").into_response());
+        return Ok(redirect!(order_page::show).into_response());
     };
 
     if order.status == OrderStatus::Pending {
-        let gateway = laravel::resolve::<dyn PaymentGateway>().await?;
         match gateway.retrieve_checkout_session(session_id).await {
             Ok(session) => {
-                OrderPayments::apply(&mut order, &session).await?;
+                order_payments::apply(&mut order, &session).await?;
             }
             Err(err)
                 if matches!(
@@ -163,18 +171,18 @@ pub async fn confirmed(request: Request) -> laravel::Result<Response> {
     }
 
     if matches!(order.status, OrderStatus::Expired | OrderStatus::Failed) {
-        return Ok(Redirect::to("/order").into_response());
+        return Ok(redirect!(order_page::show).into_response());
     }
 
     if !laravel::view::exists("pages.order-confirmed") {
-        return Ok(Redirect::to("/order").into_response());
+        return Ok(redirect!(order_page::show).into_response());
     }
 
     order
         .load_missing((Order::drop, Order::items.with(OrderItem::product)))
         .await?;
 
-    let first_name = order.first_name().unwrap_or("friend").to_owned();
+    let first_name = order.first_name().map(str::to_owned);
     let has_box = order
         .items
         .iter()
@@ -182,15 +190,24 @@ pub async fn confirmed(request: Request) -> laravel::Result<Response> {
 
     let (heading, subheading) = match order.status {
         OrderStatus::Pending => (
-            format!("Thanks, {first_name}!"),
+            match first_name.as_deref() {
+                Some(name) => format!("Thanks, {name}!"),
+                None => "Thanks!".to_owned(),
+            },
             "We’re confirming your payment".to_owned(),
         ),
         OrderStatus::Processing => (
-            format!("Thanks, {first_name}!"),
+            match first_name.as_deref() {
+                Some(name) => format!("Thanks, {name}!"),
+                None => "Thanks!".to_owned(),
+            },
             "Your payment is on its way".to_owned(),
         ),
         _ => (
-            format!("Order confirmed, {first_name}!"),
+            match first_name.as_deref() {
+                Some(name) => format!("Order confirmed, {name}!"),
+                None => "Order confirmed!".to_owned(),
+            },
             if has_box {
                 "Your beef box is being prepared".to_owned()
             } else {
@@ -224,14 +241,17 @@ pub async fn confirmed(request: Request) -> laravel::Result<Response> {
         "total_formatted": money::format(order.total),
     });
 
-    let mut base = pages::base_layout_data(&request, &["source-sans", "cormorant", "caveat"]).await?;
+    head::merge(
+        pages::page_head(
+            &request,
+            "Order Confirmed",
+            "Thanks for your order from Ferguson Livestock.",
+        )
+        .robots([Robots::NoIndex, Robots::Follow]),
+    );
+
+    let mut base = pages::base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant", "caveat"]);
     if let Some(obj) = base.as_object_mut() {
-        obj.insert("page_title".to_owned(), json!("Order Confirmed | Ferguson Livestock"));
-        obj.insert(
-            "page_description".to_owned(),
-            json!("Thanks for your order from Ferguson Livestock."),
-        );
-        obj.insert("page_robots".to_owned(), json!("noindex, follow"));
         obj.insert("ad_tracking".to_owned(), json!(false));
         obj.insert("meta_pixel_id".to_owned(), serde_json::Value::Null);
         obj.insert("meta_events".to_owned(), json!([]));
@@ -368,10 +388,10 @@ async fn back_to_order_page(order: &Order) -> laravel::Result<Redirect> {
     if let Some(drop) = drop
         && order.via_early_access
         && drop.accepts_early_orders().await?
-        && let Some(token) = drop.early_access_token
+        && drop.early_access_token.is_some()
     {
-        return Ok(Redirect::to(format!("/early/{token}")));
+        return Ok(redirect!(early_access::show, &drop));
     }
 
-    Ok(Redirect::to("/order"))
+    Ok(redirect!(order_page::show))
 }

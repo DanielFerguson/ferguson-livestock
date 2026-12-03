@@ -1,26 +1,20 @@
-use laravel::auth::Authenticated;
-use laravel::http::{Json, Redirect, Response};
+use laravel::http::Redirect;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel::time::civil::DateTime;
 use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::json;
 
 use crate::actions::drops::{
-    SaveDropInput, SetDropItemInput, announce as announce_drop, close_now as close_drop_now, delete as delete_drop,
-    disable_early_access as disable_drop_early_access, duplicate as duplicate_drop,
-    enable_early_access as enable_drop_early_access, publish as publish_drop, remove_item as remove_drop_item,
-    save as save_drop, set_item as set_drop_item, unpublish as unpublish_drop,
+    SaveDropInput, delete as delete_drop, publish as publish_drop, save as save_drop, unpublish as unpublish_drop,
 };
-use crate::actions::preflight::RunDropPreflight;
 use crate::config::shop;
-use crate::models::{Bundle, Drop, DropItem, DropStatus, Product, ProductType, User};
-use crate::services::PaymentGateway;
+use crate::http::handlers::admin::stripe_prices;
+use crate::models::{Bundle, Drop, DropItem, DropStatus, Product, ProductType};
 use crate::support::drop_revenue::DropRevenue;
 use crate::support::errors::DomainError;
-use crate::support::money;
+use crate::support::{melbourne, money};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -36,20 +30,6 @@ pub struct SaveDropRequest {
     pub published: bool,
     #[serde(default)]
     pub announced: bool,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct SetDropItemRequest {
-    #[validate(required)]
-    pub product_id: i64,
-    #[validate(required)]
-    pub stripe_price_id: String,
-    #[validate(required, min_value(0))]
-    pub price_cents: i32,
-    pub quantity: Option<i32>,
-    #[validate(min_value(1))]
-    pub max_per_order: Option<i16>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -107,7 +87,7 @@ pub async fn index() -> laravel::Result<Page> {
         rows.push(DropListRow {
             id: drop.id,
             name: drop.name,
-            opens_at: format_melbourne_with_tz(drop.opens_at),
+            opens_at: melbourne::datetime_with_tz(drop.opens_at),
             status,
             status_label: status.label().to_owned(),
             status_color: status.color().to_owned(),
@@ -130,15 +110,7 @@ pub async fn create() -> laravel::Result<Page> {
 }
 
 pub async fn store(Valid(input): Valid<SaveDropRequest>) -> laravel::Result<Redirect> {
-    let opens_at = parse_melbourne_datetime(&input.opens_at).ok_or_else(|| {
-        laravel::validation::InvalidInput::new().with("opens_at", "Enter a valid opening date and time.")
-    })?;
-    let closes_at = match input.closes_at.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => Some(parse_melbourne_datetime(raw).ok_or_else(|| {
-            laravel::validation::InvalidInput::new().with("closes_at", "Enter a valid closing date and time.")
-        })?),
-        None => None,
-    };
+    let (opens_at, closes_at) = parse_drop_window(&input.opens_at, input.closes_at.as_deref())?;
 
     let delivery_days: Vec<String> = input
         .delivery_days
@@ -171,16 +143,12 @@ pub async fn store(Valid(input): Valid<SaveDropRequest>) -> laravel::Result<Redi
         inertia::flash("toast", format!("Created {}", saved.name))?;
     }
 
-    Ok(Redirect::to(format!("/admin/drops/{}/edit", saved.id)))
+    Ok(redirect!(edit, &saved))
 }
 
-pub async fn edit(Params(drop_id): Params<i64>) -> laravel::Result<Page> {
-    let mut drop = Drop::query()
-        .filter(Drop::id.eq(drop_id))
-        .with(Drop::items.with(DropItem::product.with(Product::bundle.with(Bundle::component))))
-        .first()
-        .await?
-        .or_abort(404)?;
+pub async fn edit(mut drop: Drop) -> laravel::Result<Page> {
+    drop.load(Drop::items.with(DropItem::product.with(Product::bundle.with(Bundle::component))))
+        .await?;
 
     let status = drop.status().await?;
     let accepts_early = drop.accepts_early_orders().await?;
@@ -248,7 +216,7 @@ pub async fn edit(Params(drop_id): Params<i64>) -> laravel::Result<Page> {
         })
         .collect();
 
-    let stripe_prices = load_stripe_price_options().await;
+    let stripe_prices = stripe_prices::load_options().await;
 
     let early_access_url = if accepts_early {
         drop.early_access_token.as_deref().map(|token| {
@@ -269,7 +237,7 @@ pub async fn edit(Params(drop_id): Params<i64>) -> laravel::Result<Page> {
                 .checked_at
                 .parse::<Timestamp>()
                 .ok()
-                .map(format_melbourne)
+                .map(melbourne::time_and_date)
                 .unwrap_or_else(|| report.checked_at.clone());
             if report.passed {
                 format!("Passed at {checked}.")
@@ -304,16 +272,14 @@ pub async fn edit(Params(drop_id): Params<i64>) -> laravel::Result<Page> {
         "ordersAtCheckout": revenue.orders_at_checkout,
     });
 
-    drop.load_missing(Drop::items).await?;
-
     Ok(inertia::render(
         "admin/Drops/Edit",
         props! {
             drop => json!({
                 "id": drop.id,
                 "name": drop.name,
-                "opensAt": format_melbourne_input(drop.opens_at),
-                "closesAt": drop.closes_at.map(format_melbourne_input),
+                "opensAt": melbourne::input(drop.opens_at),
+                "closesAt": drop.closes_at.map(melbourne::input),
                 "published": drop.published_at.is_some(),
                 "announced": drop.announced_at.is_some(),
                 "deliveryDays": drop.delivery_days.0,
@@ -338,18 +304,8 @@ pub async fn edit(Params(drop_id): Params<i64>) -> laravel::Result<Page> {
     ))
 }
 
-pub async fn update(Params(drop_id): Params<i64>, Valid(input): Valid<SaveDropRequest>) -> laravel::Result<Redirect> {
-    let mut drop = Drop::find_or_fail(drop_id).await?;
-
-    let opens_at = parse_melbourne_datetime(&input.opens_at).ok_or_else(|| {
-        laravel::validation::InvalidInput::new().with("opens_at", "Enter a valid opening date and time.")
-    })?;
-    let closes_at = match input.closes_at.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => Some(parse_melbourne_datetime(raw).ok_or_else(|| {
-            laravel::validation::InvalidInput::new().with("closes_at", "Enter a valid closing date and time.")
-        })?),
-        None => None,
-    };
+pub async fn update(mut drop: Drop, Valid(input): Valid<SaveDropRequest>) -> laravel::Result<Redirect> {
+    let (opens_at, closes_at) = parse_drop_window(&input.opens_at, input.closes_at.as_deref())?;
 
     let delivery_days: Vec<String> = input
         .delivery_days
@@ -392,226 +348,36 @@ pub async fn update(Params(drop_id): Params<i64>, Valid(input): Valid<SaveDropRe
 
     inertia::flash("toast", "Saved")?;
 
-    Ok(Redirect::to(format!("/admin/drops/{}/edit", drop.id)))
+    Ok(redirect!(edit, &drop))
 }
 
-pub async fn destroy(Params(drop_id): Params<i64>) -> laravel::Result<Redirect> {
-    let mut drop = Drop::find_or_fail(drop_id).await?;
-
+pub async fn destroy(mut drop: Drop) -> laravel::Result<Redirect> {
     if let Err(err) = delete_drop(&mut drop).await {
         inertia::flash("toast_error", err.to_string())?;
-        return Ok(Redirect::to(format!("/admin/drops/{drop_id}/edit")));
+        return Ok(redirect!(edit, &drop));
     }
 
     inertia::flash("toast", "Drop deleted")?;
 
-    Ok(Redirect::to("/admin/drops"))
-}
-
-pub async fn save_item(
-    Params(drop_id): Params<i64>,
-    Valid(input): Valid<SetDropItemRequest>,
-) -> laravel::Result<Redirect> {
-    let drop = Drop::find_or_fail(drop_id).await?;
-    let product = Product::find_or_fail(input.product_id).await?;
-
-    if let Err(err) = set_drop_item(
-        &drop,
-        &product,
-        SetDropItemInput {
-            stripe_price_id: Some(input.stripe_price_id.trim().to_owned()),
-            price_cents: Some(input.price_cents),
-            quantity: input.quantity,
-            max_per_order: input.max_per_order,
-        },
-    )
-    .await
-    {
-        inertia::flash("toast_error", err.to_string())?;
-        return Ok(Redirect::to(format!("/admin/drops/{drop_id}/edit")));
-    }
-
-    inertia::flash("toast", format!("Saved {} on drop", product.name))?;
-
-    Ok(Redirect::to(format!("/admin/drops/{drop_id}/edit")))
-}
-
-pub async fn remove_item(Params((drop_id, item_id)): Params<(i64, i64)>) -> laravel::Result<Redirect> {
-    let item = DropItem::query()
-        .filter(DropItem::id.eq(item_id) & DropItem::drop_id.eq(drop_id))
-        .first()
-        .await?
-        .or_abort(404)?;
-
-    if let Err(err) = remove_drop_item(&item).await {
-        inertia::flash("toast_error", err.to_string())?;
-        return Ok(Redirect::to(format!("/admin/drops/{drop_id}/edit")));
-    }
-
-    inertia::flash("toast", "Product removed from drop")?;
-
-    Ok(Redirect::to(format!("/admin/drops/{drop_id}/edit")))
-}
-
-pub async fn preflight(Params(drop_id): Params<i64>) -> laravel::Result<Redirect> {
-    let mut drop = Drop::find_or_fail(drop_id).await?;
-    let report = RunDropPreflight::run(&mut drop).await?;
-
-    if report.passed {
-        inertia::flash(
-            "toast",
-            "Ready to open: Every price, the stock, delivery and the Stripe webhook check out.",
-        )?;
-    } else {
-        inertia::flash(
-            "toast_error",
-            format!("Fix before opening: {}", report.problems.join(" ")),
-        )?;
-    }
-
-    Ok(Redirect::back())
-}
-
-pub async fn publish(Params(drop_id): Params<i64>) -> laravel::Result<Redirect> {
-    let mut drop = Drop::find_or_fail(drop_id).await?;
-    if let Err(err) = publish_drop(&mut drop).await {
-        inertia::flash("toast_error", err.to_string())?;
-    } else {
-        inertia::flash("toast", "Drop published")?;
-    }
-
-    Ok(Redirect::to(format!("/admin/drops/{drop_id}/edit")))
-}
-
-pub async fn unpublish(Params(drop_id): Params<i64>) -> laravel::Result<Redirect> {
-    let mut drop = Drop::find_or_fail(drop_id).await?;
-    if let Err(err) = unpublish_drop(&mut drop).await {
-        inertia::flash("toast_error", err.to_string())?;
-    } else {
-        inertia::flash("toast", "Drop moved back to draft")?;
-    }
-
-    Ok(Redirect::to(format!("/admin/drops/{drop_id}/edit")))
-}
-
-pub async fn close_now(Params(drop_id): Params<i64>) -> laravel::Result<Redirect> {
-    let mut drop = Drop::find_or_fail(drop_id).await?;
-    close_drop_now(&mut drop).await?;
-    inertia::flash("toast", "The drop is closed")?;
-
-    Ok(Redirect::back())
-}
-
-pub async fn duplicate(Params(drop_id): Params<i64>) -> laravel::Result<Redirect> {
-    let drop = Drop::find_or_fail(drop_id).await?;
-    let copy = duplicate_drop(&drop).await?;
-    inertia::flash("toast", "Draft copy created")?;
-
-    Ok(Redirect::to(format!("/admin/drops/{}/edit", copy.id)))
-}
-
-pub async fn announce(
-    Authenticated(user): Authenticated<User>,
-    Params(drop_id): Params<i64>,
-) -> laravel::Result<Redirect> {
-    let drop = Drop::find_or_fail(drop_id).await?;
-    let broadcast = announce_drop(&drop, Some(user.id)).await?;
-    inertia::flash(
-        "toast",
-        "Announcement drafted. Check the wording, send yourself a test, then schedule it for when the drop opens.",
-    )?;
-
-    Ok(Redirect::to(format!("/admin/sms-broadcasts/{}/edit", broadcast.id)))
-}
-
-pub async fn enable_early_access(Params(drop_id): Params<i64>, request: Request) -> laravel::Result<Redirect> {
-    #[laravel::input]
-    #[validate(authenticated)]
-    #[derive(Default)]
-    struct EarlyAccessBody {
-        #[serde(default)]
-        new_link: bool,
-    }
-
-    let body: EarlyAccessBody = request.parse().unwrap_or_default();
-    let mut drop = Drop::find_or_fail(drop_id).await?;
-
-    match enable_drop_early_access(&mut drop, body.new_link).await {
-        Ok(_) => {
-            let msg = if body.new_link {
-                "New link made. Copy it below."
-            } else {
-                "Early access is on. Copy the link below."
-            };
-            inertia::flash("toast", msg)?;
-        }
-        Err(err) => {
-            inertia::flash("toast_error", err.to_string())?;
-        }
-    }
-
-    Ok(Redirect::to(format!("/admin/drops/{drop_id}/edit")))
-}
-
-pub async fn disable_early_access(Params(drop_id): Params<i64>) -> laravel::Result<Redirect> {
-    let mut drop = Drop::find_or_fail(drop_id).await?;
-
-    match disable_drop_early_access(&mut drop).await {
-        Ok(_) => {
-            inertia::flash("toast", "Early access is off.")?;
-        }
-        Err(err) => {
-            inertia::flash("toast_error", err.to_string())?;
-        }
-    }
-
-    Ok(Redirect::to(format!("/admin/drops/{drop_id}/edit")))
-}
-
-pub async fn active_prices() -> laravel::Result<Response> {
-    Ok(Json(load_stripe_price_options().await).into_response())
-}
-
-async fn load_stripe_price_options() -> Vec<serde_json::Value> {
-    let Ok(gateway) = laravel::resolve::<dyn PaymentGateway>().await else {
-        return Vec::new();
-    };
-    let Ok(mut prices) = gateway.active_prices().await else {
-        return Vec::new();
-    };
-
-    prices.sort_by(|a, b| {
-        let a_name = a.product_name.as_deref().unwrap_or("").to_ascii_lowercase();
-        let b_name = b.product_name.as_deref().unwrap_or("").to_ascii_lowercase();
-        a_name.cmp(&b_name).then_with(|| a.unit_amount.cmp(&b.unit_amount))
-    });
-
-    prices
-        .into_iter()
-        .map(|price| {
-            let mut label_parts = Vec::new();
-            if let Some(ref name) = price.product_name
-                && !name.is_empty()
-            {
-                label_parts.push(name.clone());
-            }
-            if let Some(amount) = price.unit_amount {
-                label_parts.push(money::format(amount));
-            }
-            label_parts.push(price.id.clone());
-
-            json!({
-                "id": price.id,
-                "label": label_parts.join(" · "),
-                "unitAmount": price.unit_amount,
-                "productName": price.product_name,
-            })
-        })
-        .collect()
+    Ok(redirect!(index))
 }
 
 fn format_cents(cents: i64) -> String {
     money::format(cents.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+}
+
+fn parse_drop_window(opens_at: &str, closes_at: Option<&str>) -> laravel::Result<(Timestamp, Option<Timestamp>)> {
+    let Some(opens_at) = melbourne::parse_datetime(opens_at) else {
+        invalid!(opens_at => "Enter a valid opening date and time.");
+    };
+    let closes_at = match closes_at.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => match melbourne::parse_datetime(raw) {
+            Some(ts) => Some(ts),
+            None => invalid!(closes_at => "Enter a valid closing date and time."),
+        },
+        None => None,
+    };
+    Ok((opens_at, closes_at))
 }
 
 fn handle_drop_error(err: laravel::Error) -> laravel::Result<Redirect> {
@@ -619,40 +385,4 @@ fn handle_drop_error(err: laravel::Error) -> laravel::Result<Redirect> {
         invalid!(opens_at => message.clone());
     }
     Err(err)
-}
-
-pub(crate) fn parse_melbourne_datetime(raw: &str) -> Option<Timestamp> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    if let Ok(ts) = trimmed.parse::<Timestamp>() {
-        return Some(ts);
-    }
-
-    let normalized = trimmed.replace(' ', "T");
-    let dt = DateTime::strptime("%Y-%m-%dT%H:%M", &normalized)
-        .or_else(|_| DateTime::strptime("%Y-%m-%dT%H:%M:%S", &normalized))
-        .ok()?;
-
-    dt.in_tz(shop::TIMEZONE).ok().map(|z| z.timestamp())
-}
-
-fn format_melbourne_input(ts: Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%Y-%m-%dT%H:%M"))
-        .unwrap_or_else(|_| ts.format("%Y-%m-%dT%H:%M"))
-}
-
-fn format_melbourne(ts: Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%-I:%M%P %a %-d %b"))
-        .unwrap_or_else(|_| ts.format("%-I:%M%P %a %-d %b"))
-}
-
-fn format_melbourne_with_tz(ts: Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%a %-d %b %Y, %-I:%M%P %Z"))
-        .unwrap_or_else(|_| ts.format("%a %-d %b %Y, %-I:%M%P"))
 }

@@ -11,20 +11,13 @@ use crate::support::errors::DomainError;
 
 pub const TWILIO_API_BASE: &str = "https://api.twilio.com/2010-04-01";
 
-fn twilio_api_base() -> String {
-    std::env::var("TWILIO_API_BASE")
-        .ok()
-        .map(|s| s.trim().trim_end_matches('/').to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| TWILIO_API_BASE.to_owned())
-}
-
 #[derive(Clone, Debug)]
 pub struct TwilioSmsGateway {
     sid: String,
     token: String,
     from: String,
     status_callback_url: Option<String>,
+    api_base: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,6 +45,7 @@ impl TwilioSmsGateway {
             token: token.into(),
             from: from.into(),
             status_callback_url,
+            api_base: TWILIO_API_BASE.to_owned(),
         }
     }
 
@@ -72,6 +66,7 @@ impl TwilioSmsGateway {
             token: twilio.token().unwrap_or_default().to_owned(),
             from: twilio.from().unwrap_or_default().to_owned(),
             status_callback_url,
+            api_base: twilio.api_base().to_owned(),
         }
     }
 
@@ -99,7 +94,7 @@ impl SmsGateway for TwilioSmsGateway {
             .into());
         }
 
-        let url = format!("{}/Accounts/{}/Messages.json", twilio_api_base(), self.sid);
+        let url = format!("{}/Accounts/{}/Messages.json", self.api_base, self.sid);
 
         let mut form: Vec<(&str, &str)> = vec![("To", to), ("From", &self.from), ("Body", body)];
         if let Some(callback) = self.status_callback_url.as_deref().filter(|s| !s.is_empty()) {

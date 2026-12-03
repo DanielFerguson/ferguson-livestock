@@ -2,20 +2,19 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use app::jobs::process_stripe_event::ProcessStripeEvent;
-use app::jobs::send_order_confirmation_text::SendOrderConfirmationText;
-use app::jobs::start_broadcast_when_due::StartBroadcastWhenDue;
 use app::models::{
     DeliveryMethod, Drop, DropItem, McpToken, Order, OrderStatus, Product, SmsMessage, StripeEvent, Subscriber, User,
 };
 use app::services::{
     FakePaymentGateway, FakeSmsGateway, PaymentGateway, Price, SmsGateway, StripeWebhookEvents, WebhookEndpoint,
 };
+use app::workflows::{OrderConfirmationTextWorkflow, ScheduledBroadcastWorkflow};
 use laravel::db::Json;
 use laravel::model::update;
-use laravel::queue;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::{Dates, Timestamp, ToSpan};
+use laravel::{queue, workflow};
 use serde_json::{Value, json};
 
 fn configured_mcp_app() -> Application {
@@ -37,7 +36,9 @@ fn configured_mcp_app() -> Application {
             ("TURNSTILE_SECRET_KEY", "1x0000000000000000000000000000000AA"),
         ])
         .with_routing(|routing, _| {
-            routing.routes(app::http::handlers::mcp::routes);
+            routing
+                .web(app::http::handlers::admin::routes)
+                .routes(app::http::handlers::mcp::routes);
         })
         .create()
 }
@@ -446,7 +447,8 @@ async fn overview_drops_and_products_tools_work_end_to_end(app: Application) -> 
 #[laravel::test(app = configured_mcp_app)]
 async fn orders_cash_free_items_delivery_run_and_order_texts_tools_work(app: Application) -> laravel::Result<()> {
     app.travel_to("2026-10-15T12:00:00+11:00".parse::<Timestamp>()?);
-    let queue = queue::fake();
+    let _queue = queue::fake();
+    let workflows = workflow::fake();
     let sms = Arc::new(FakeSmsGateway::new());
     app.swap_as(Arc::clone(&sms) as Arc<dyn SmsGateway>);
 
@@ -593,7 +595,7 @@ async fn orders_cash_free_items_delivery_run_and_order_texts_tools_work(app: App
     )
     .await;
     assert_eq!(sent_texts["queued"], 1);
-    queue.assert_pushed::<SendOrderConfirmationText>();
+    workflows.assert_started::<OrderConfirmationTextWorkflow>();
     let _ = paid_order;
 
     Ok(())
@@ -603,6 +605,7 @@ async fn orders_cash_free_items_delivery_run_and_order_texts_tools_work(app: App
 async fn broadcasts_conversations_subscribers_and_stripe_tools_work(app: Application) -> laravel::Result<()> {
     app.travel_to("2026-10-15T12:00:00+11:00".parse::<Timestamp>()?);
     let queue = queue::fake();
+    let workflows = workflow::fake();
     let sms = Arc::new(FakeSmsGateway::new());
     app.swap_as(Arc::clone(&sms) as Arc<dyn SmsGateway>);
 
@@ -708,7 +711,7 @@ async fn broadcasts_conversations_subscribers_and_stripe_tools_work(app: Applica
         }),
     )
     .await;
-    queue.assert_pushed::<StartBroadcastWhenDue>();
+    workflows.assert_started::<ScheduledBroadcastWorkflow>();
 
     let unsched = call_tool(&app, &token, "unschedule-broadcast", json!({ "broadcast_id": b_id })).await;
     assert_eq!(unsched["broadcast"]["status"], "draft");

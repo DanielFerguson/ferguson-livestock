@@ -2,10 +2,11 @@ use laravel::cache;
 use laravel::event::{Event, listener};
 use laravel::prelude::*;
 
+use crate::events::PushNotificationFailed;
 use crate::mail::in_house;
 use crate::mail::pushes_stopped::PushesStoppedMail;
 use crate::models::{PushSubscription, User};
-use crate::services::web_push::{PushDeliveryError, PushNotificationFailed};
+use crate::services::web_push::PushDeliveryError;
 
 const PUSHES_STOPPED_CACHE_KEY: &str = "pushes-stopped-emailed";
 

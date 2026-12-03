@@ -16,7 +16,8 @@
         </p>
         <p data-drop-show="live" {% if drop.status != "live" %}hidden{% endif %}>Orders are open. Stock updates live as people order.</p>
         <p data-drop-show="sold_out" {% if drop.status != "sold_out" %}hidden{% endif %}>
-            The boxes have sold out. <span data-drop-held>{{ drop.held }}</span> in checkout may free up, and any extras left can still be ordered.
+            This drop has sold out.
+            <span data-drop-held-wrap {% if drop.held == 0 %}hidden{% endif %}><span data-drop-held-label>{% if drop.held == 1 %}1 order is{% elif drop.held > 1 %}{{ drop.held }} orders are{% endif %}</span> still in checkout and may free up. </span>Join the <a href="{{ url('/#waitlist') }}" class="font-semibold text-forest underline hover:text-sage">wait list</a> for the next drop.
         </p>
         <p data-drop-show="closed none announced" hidden>This drop has closed. Join the wait list and we’ll text you when the next one opens.</p>
 

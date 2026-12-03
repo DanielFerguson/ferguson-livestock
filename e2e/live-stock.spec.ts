@@ -93,12 +93,12 @@ test('drops the announced date from the sold-out message once it has passed', as
     const message = `Next drop ${announcedLabel}`;
 
     await page.goto('/');
-    await expect(page.locator('body')).toContainText('Boxes have sold out');
+    await expect(page.locator('body')).toContainText('This drop has sold out');
     await expect(page.locator('[data-drop-announced]').first()).toContainText(message);
     for (const el of await page.locator('[data-drop-announced]').all()) {
         await expect(el).toBeHidden({ timeout: 10_000 });
     }
-    await expect(page.locator('body')).toContainText('Boxes have sold out');
+    await expect(page.locator('body')).toContainText('This drop has sold out');
     errors.assertNoErrors();
 });
 

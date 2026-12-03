@@ -2,7 +2,7 @@ use laravel::config::Section;
 
 pub const NAME: &str = "Ferguson Livestock";
 pub const TIMEZONE: &str = "Australia/Melbourne";
-pub const OWNERS: [&str; 2] = ["Daniel Ferguson", "Tahlia Ferguson"];
+pub const OWNERS: [&str; 2] = ["Dan Ferguson", "Tahlia Ferguson"];
 pub const EMAIL: &str = "ferguson.livestock.mg@outlook.com";
 
 pub const PHONE_INTERNATIONAL: &str = "+61412144625";
@@ -18,7 +18,8 @@ pub const LOCATION_NEARBY_CITY: &str = "Ballarat";
 pub const LOCATION_PROXIMITY: &str = "about 30 minutes from Ballarat";
 
 pub const DELIVERY_AREA_NAME: &str = "Ballarat region";
-pub const DELIVERY_DESCRIPTION: &str = "Flat-fee personal delivery across the Ballarat region.";
+pub const DELIVERY_DESCRIPTION: &str =
+    "Flat-fee personal evening delivery (after 4pm) within 60km of Ballarat town centre.";
 
 pub const PICKUP_LABEL: &str = "Free farm pickup";
 pub const PICKUP_DESCRIPTION: &str = "Free farm pickup in Snake Valley, Saturday or Sunday, 10am to 4pm.";
@@ -30,9 +31,10 @@ pub const SOCIAL_FACEBOOK: &str = "https://www.facebook.com/FergusonLivestockMG"
 pub const BRAND_POSITION: &str = "Premium without pretence";
 pub const BRAND_TAGLINE: &str = "Raised here. Delivered by us.";
 pub const BRAND_EYEBROW: &str = "Murray Grey breeders · Snake Valley, Victoria";
-pub const BRAND_HERO_DESCRIPTION: &str = "We’re Daniel and Tahlia Ferguson, two young farmers building a future around Murray Grey cattle in Snake Valley. We raise our cattle with care and personally deliver our beef across the Ballarat region.";
-pub const BRAND_SHORT_DESCRIPTION: &str = "Farm-direct Murray Grey beef from Daniel and Tahlia Ferguson’s Snake Valley farm, available for pickup or delivery across the Ballarat region.";
-pub const BRAND_PROMISE: &str = "Good cattle, honest beef and personal service from the farmers who raised it.";
+pub const BRAND_HERO_DESCRIPTION: &str = "We’re Dan and Tahlia Ferguson. We raise Murray Grey cattle on our farm in Snake Valley and deliver our beef straight to locals across the Ballarat region.";
+pub const BRAND_SHORT_DESCRIPTION: &str = "Farm-direct Murray Grey beef from Dan and Tahlia Ferguson’s Snake Valley farm, available for farm pickup or delivery across the Ballarat region.";
+pub const BRAND_PROMISE: &str =
+    "Pasture-raised Murray Grey beef from our family farm, delivered by the people who raised the cattle.";
 
 pub const OG_IMAGE_PATH: &str = "/og-image.jpg";
 pub const OG_IMAGE_ALT: &str = "Ferguson Livestock Murray Grey cattle in Snake Valley, Victoria";

@@ -134,6 +134,24 @@ async fn guest_is_redirected_to_admin_login_and_non_admin_is_forbidden(app: Appl
 
     app.get("/admin").acting_as(&non_admin).await.assert_forbidden();
 
+    app.get("/admin")
+        .acting_as(&non_admin)
+        .header("accept", "application/json")
+        .await
+        .assert_forbidden()
+        .assert_json_path("message", "You are not authorized to access the admin panel.");
+
+    app.get("/admin")
+        .header("accept", "application/json")
+        .await
+        .assert_unauthorized();
+
+    app.post("/admin/login/passkey/verify")
+        .json(json!({ "invalid": true }))
+        .await
+        .assert_unprocessable()
+        .assert_json_path("message", "Invalid passkey credential.");
+
     Ok(())
 }
 
@@ -327,6 +345,82 @@ async fn admin_enroll_command_creates_admin_and_recovery_codes(app: Application)
     let admin = User::admin().await?.expect("admin user created");
     assert_eq!(admin.name, "Daniel Ferguson");
     assert!(admin.app_authentication_recovery_codes.is_some());
+
+    Ok(())
+}
+
+#[laravel::test(app = admin_testing_app)]
+async fn recovery_code_login_honors_intended_admin_url(app: Application) -> laravel::Result<()> {
+    let mut admin = create!(User::factory().admin() {
+        password: "admin-password",
+    })
+    .await?;
+    let codes = admin.regenerate_recovery_codes().await?;
+
+    let guest_res = app.get("/admin/orders").await;
+    guest_res.assert_redirect_to("/admin/login");
+
+    let login_res = app
+        .post("/admin/login")
+        .with_cookies_from(&guest_res)
+        .form([("email", admin.email.as_str()), ("password", "admin-password")])
+        .await;
+    login_res
+        .assert_redirect_to("/admin/auth/challenge")
+        .assert_authenticated_as(&admin);
+
+    let verify_res = app
+        .post("/admin/auth/challenge/recovery")
+        .with_cookies_from(&login_res)
+        .form([("code", codes[0].as_str())])
+        .await;
+    verify_res.assert_redirect_to("/admin/orders");
+
+    app.get("/admin/orders")
+        .with_cookies_from(&verify_res)
+        .await
+        .assert_inertia()
+        .component("admin/Orders/Index");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn inertia_419_redirects_back_with_303_and_status_flash(app: Application) -> laravel::Result<()> {
+    let expired = app
+        .post("/admin/login")
+        .from("/admin/login")
+        .header("x-inertia", "true")
+        .header("sec-fetch-site", "cross-site")
+        .header("x-xsrf-token", "expired-csrf-token")
+        .form([
+            ("email", "admin@fergusonlivestock.com.au"),
+            ("password", "admin-password"),
+        ])
+        .await;
+
+    expired
+        .assert_status(StatusCode::SEE_OTHER)
+        .assert_redirect_to("/admin/login")
+        .assert_session_has("status", "The page expired. Please try again.");
+
+    app.get("/admin/login")
+        .with_cookies_from(&expired)
+        .await
+        .assert_inertia()
+        .component("admin/Auth/Login")
+        .equals("status", "The page expired. Please try again.");
+
+    app.post("/admin/login")
+        .header("accept", "application/json")
+        .header("sec-fetch-site", "cross-site")
+        .header("x-xsrf-token", "expired-csrf-token")
+        .json(json!({
+            "email": "admin@fergusonlivestock.com.au",
+            "password": "admin-password",
+        }))
+        .await
+        .assert_status(419);
 
     Ok(())
 }

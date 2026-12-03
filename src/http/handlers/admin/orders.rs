@@ -1,18 +1,15 @@
 use std::collections::{BTreeMap, HashMap};
 
-use laravel::http::{Download, Json, Redirect, Response};
+use laravel::http::Redirect;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::task;
 use laravel::time::civil::Date;
 use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::actions::orders::{
-    CashAddressInput, RecordCashOrderInput, give_free_items, hand_over, record_cash, take_back_free_item,
-};
-use crate::checkout::order_payments::OrderPayments;
-use crate::config::shop;
+use crate::actions::orders::{CashAddressInput, RecordCashOrderInput, record_cash};
 use crate::models::{
     DeliveryMethod, Drop, DropItem, Order, OrderFeedback, OrderItem, OrderStatus, Product, ProductType,
 };
@@ -21,7 +18,7 @@ use crate::support::australian_mobile;
 use crate::support::customer_orders::CustomerOrders;
 use crate::support::delivery_run::DeliveryRun;
 use crate::support::errors::DomainError;
-use crate::support::money;
+use crate::support::{melbourne, money};
 
 #[laravel::query]
 pub struct OrderFilters {
@@ -58,36 +55,6 @@ pub struct CreateCashOrderRequest {
     pub postcode: Option<String>,
     #[serde(default)]
     pub paid: bool,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct HandOverOrdersRequest {
-    #[validate(required)]
-    pub order_ids: Vec<i64>,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct BulkFulfillRequest {
-    #[validate(required)]
-    pub order_ids: Vec<i64>,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct GiveFreeItemRequest {
-    #[validate(required)]
-    pub drop_item_id: i64,
-    #[validate(required, min_value(1))]
-    pub quantity: i32,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct TakeBackFreeItemRequest {
-    #[validate(required)]
-    pub order_item_id: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -186,7 +153,33 @@ pub async fn index(Query(filters): Query<OrderFilters>) -> laravel::Result<Page>
         query = query.order_by(Order::created_at.desc()).order_by(Order::id.desc());
     }
 
-    let paginator = query.paginate(25).await?.with_query_string();
+    let (
+        paginator,
+        to_pick_up_count,
+        to_deliver_count,
+        cash_owed_count,
+        recent_drops,
+        featured_drop,
+        raw_delivery_days,
+    ) = task::try_join!(
+        query.paginate(25),
+        Order::query()
+            .filter(Order::status.is_in(OrderStatus::TO_FULFIL) & Order::delivery_method.eq(DeliveryMethod::Pickup))
+            .count(),
+        Order::query()
+            .filter(Order::status.is_in(OrderStatus::TO_FULFIL) & Order::delivery_method.eq(DeliveryMethod::Delivery))
+            .count(),
+        Order::query().filter(Order::status.eq(OrderStatus::CashOwed)).count(),
+        Drop::query().order_by(Drop::opens_at.desc()).limit(12).get(),
+        Drop::featured(),
+        Order::query()
+            .filter(Order::delivery_day.is_not_null())
+            .order_by(Order::delivery_day.desc())
+            .limit(20)
+            .pluck(Order::delivery_day),
+    )?;
+
+    let paginator = paginator.with_query_string();
 
     let mut customer_groups: HashMap<i64, CustomerOrders> = HashMap::new();
     for order in paginator.items() {
@@ -195,84 +188,58 @@ pub async fn index(Query(filters): Query<OrderFilters>) -> laravel::Result<Page>
         }
     }
 
-    let rows: Vec<OrderRow> = paginator
-        .items()
-        .iter()
-        .map(|order| {
-            let orders_on_drop = if order.status.is_placed() {
-                customer_groups
-                    .get(&order.drop_id)
-                    .map(|g| g.of(order).len())
-                    .unwrap_or(1)
-            } else {
-                1
-            };
+    let orders = paginator.map(|order| {
+        let orders_on_drop = if order.status.is_placed() {
+            customer_groups
+                .get(&order.drop_id)
+                .map(|g| g.of(&order).len())
+                .unwrap_or(1)
+        } else {
+            1
+        };
 
-            let suburb = order.shipping_address.as_ref().and_then(|a| a.city.clone());
-            let mut note_parts = Vec::new();
-            if orders_on_drop > 1 {
-                note_parts.push(format!("{orders_on_drop} orders"));
-            }
-            if let Some(night) = order.delivery_night_short() {
-                note_parts.push(night);
-            }
-            if order.delivery_method == DeliveryMethod::Delivery
-                && let Some(ref city) = suburb
-                && !city.is_empty()
-            {
-                note_parts.push(city.clone());
-            }
+        let suburb = order.shipping_address.as_ref().and_then(|a| a.city.clone());
+        let mut note_parts = Vec::new();
+        if orders_on_drop > 1 {
+            note_parts.push(format!("{orders_on_drop} orders"));
+        }
+        if let Some(night) = order.delivery_night_short() {
+            note_parts.push(night);
+        }
+        if order.delivery_method == DeliveryMethod::Delivery
+            && let Some(ref city) = suburb
+            && !city.is_empty()
+        {
+            note_parts.push(city.clone());
+        }
 
-            OrderRow {
-                id: order.id,
-                reference: order.reference(),
-                created_at: format_melbourne(order.created_at),
-                status: order.status,
-                status_label: order.status.label().to_owned(),
-                status_color: order.status.color().to_owned(),
-                customer_name: order.customer_name.clone(),
-                customer_note: (!note_parts.is_empty()).then(|| note_parts.join(" · ")),
-                delivery_summary: order.delivery_summary(),
-                suburb,
-                total_cents: order.total,
-                total_formatted: money::format(order.total),
-                refunded_formatted: (order.amount_refunded > 0).then(|| money::format(order.amount_refunded)),
-                can_fulfill: OrderStatus::TO_FULFIL.contains(&order.status),
-                is_cash_owed: order.status == OrderStatus::CashOwed,
-            }
-        })
-        .collect();
+        OrderRow {
+            id: order.id,
+            reference: order.reference(),
+            created_at: melbourne::datetime(order.created_at),
+            status: order.status,
+            status_label: order.status.label().to_owned(),
+            status_color: order.status.color().to_owned(),
+            customer_name: order.customer_name.clone(),
+            customer_note: (!note_parts.is_empty()).then(|| note_parts.join(" · ")),
+            delivery_summary: order.delivery_summary(),
+            suburb,
+            total_cents: order.total,
+            total_formatted: money::format(order.total),
+            refunded_formatted: (order.amount_refunded > 0).then(|| money::format(order.amount_refunded)),
+            can_fulfill: OrderStatus::TO_FULFIL.contains(&order.status),
+            is_cash_owed: order.status == OrderStatus::CashOwed,
+        }
+    });
 
-    let to_pick_up_count = Order::query()
-        .filter(Order::status.is_in(OrderStatus::TO_FULFIL) & Order::delivery_method.eq(DeliveryMethod::Pickup))
-        .count()
-        .await?;
-    let to_deliver_count = Order::query()
-        .filter(Order::status.is_in(OrderStatus::TO_FULFIL) & Order::delivery_method.eq(DeliveryMethod::Delivery))
-        .count()
-        .await?;
-    let cash_owed_count = Order::query()
-        .filter(Order::status.eq(OrderStatus::CashOwed))
-        .count()
-        .await?;
-
-    let drops: Vec<serde_json::Value> = Drop::query()
-        .order_by(Drop::opens_at.desc())
-        .limit(12)
-        .get()
-        .await?
+    let drops: Vec<serde_json::Value> = recent_drops
         .into_iter()
         .map(|d| json!({ "id": d.id, "name": d.name }))
         .collect();
 
-    let featured_drop_id = Drop::featured().await?.map(|d| d.id);
+    let featured_drop_id = featured_drop.map(|d| d.id);
 
-    let delivery_days: Vec<serde_json::Value> = Order::query()
-        .filter(Order::delivery_day.is_not_null())
-        .order_by(Order::delivery_day.desc())
-        .limit(20)
-        .pluck(Order::delivery_day)
-        .await?
+    let delivery_days: Vec<serde_json::Value> = raw_delivery_days
         .into_iter()
         .flatten()
         .fold(Vec::<Date>::new(), |mut acc, d| {
@@ -293,15 +260,7 @@ pub async fn index(Query(filters): Query<OrderFilters>) -> laravel::Result<Page>
     Ok(inertia::render(
         "admin/Orders/Index",
         props! {
-            orders => json!({
-                "data": rows,
-                "currentPage": paginator.current_page(),
-                "lastPage": paginator.last_page(),
-                "total": paginator.total(),
-                "perPage": paginator.per_page(),
-                "prevUrl": paginator.previous_page_url(),
-                "nextUrl": paginator.next_page_url(),
-            }),
+            orders => orders,
             tabs => json!({
                 "active": active_tab,
                 "counts": {
@@ -324,7 +283,7 @@ pub async fn index(Query(filters): Query<OrderFilters>) -> laravel::Result<Page>
     ))
 }
 
-pub async fn create_cash() -> laravel::Result<Page> {
+pub async fn create() -> laravel::Result<Page> {
     let all_drops = Drop::query()
         .with(Drop::items.with(DropItem::product.with(Product::bundle)))
         .order_by(Drop::opens_at.desc())
@@ -395,7 +354,7 @@ pub async fn create_cash() -> laravel::Result<Page> {
     ))
 }
 
-pub async fn store_cash(Valid(input): Valid<CreateCashOrderRequest>) -> laravel::Result<Redirect> {
+pub async fn store(Valid(input): Valid<CreateCashOrderRequest>) -> laravel::Result<Redirect> {
     let drop = Drop::find_or_fail(input.drop_id).await?;
 
     let mut quantities = BTreeMap::new();
@@ -406,9 +365,10 @@ pub async fn store_cash(Valid(input): Valid<CreateCashOrderRequest>) -> laravel:
     }
 
     let delivery_day = match input.delivery_day.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => Some(raw.parse::<Date>().map_err(|_| {
-            laravel::validation::InvalidInput::new().with("delivery_day", "Choose a valid delivery day.")
-        })?),
+        Some(raw) => match raw.parse::<Date>() {
+            Ok(day) => Some(day),
+            Err(_) => invalid!(delivery_day => "Choose a valid delivery day."),
+        },
         None => None,
     };
 
@@ -447,20 +407,17 @@ pub async fn store_cash(Valid(input): Valid<CreateCashOrderRequest>) -> laravel:
 
     inertia::flash("toast", format!("Recorded cash order {}", order.reference()))?;
 
-    Ok(Redirect::to(format!("/admin/orders/{}", order.id)))
+    Ok(redirect!(show, &order))
 }
 
-pub async fn show(Params(order_id): Params<i64>) -> laravel::Result<Page> {
-    let mut order = Order::query()
-        .filter(Order::id.eq(order_id))
-        .with((
+pub async fn show(mut order: Order) -> laravel::Result<Page> {
+    order
+        .load((
             Order::drop.with(Drop::items.with(DropItem::product.with(Product::bundle))),
             Order::items.with(OrderItem::product),
             Order::feedback,
         ))
-        .first()
-        .await?
-        .or_abort(404)?;
+        .await?;
 
     let grouped = CustomerOrders::on_drop(order.drop_id).await?;
     let mut customer_orders = grouped.of(&order);
@@ -620,7 +577,7 @@ pub async fn show(Params(order_id): Params<i64>) -> laravel::Result<Page> {
             "stars": fb.stars(),
             "rating": fb.rating,
             "comment": fb.comment,
-            "updatedAt": format_melbourne(fb.updated_at),
+            "updatedAt": melbourne::datetime(fb.updated_at),
         })
     });
 
@@ -630,8 +587,6 @@ pub async fn show(Params(order_id): Params<i64>) -> laravel::Result<Page> {
         let who = order.first_name().unwrap_or("this customer");
         format!("Everything for {who} · {} orders", customer_orders_prop.len())
     };
-
-    order.load_missing(Order::drop).await?;
 
     Ok(inertia::render(
         "admin/Orders/Show",
@@ -647,9 +602,9 @@ pub async fn show(Params(order_id): Params<i64>) -> laravel::Result<Page> {
                 "paymentLabel": order.payment_method.label(),
                 "dropId": order.drop_id,
                 "dropName": order.drop.name,
-                "createdAt": format_melbourne(order.created_at),
-                "paidAt": order.paid_at.map(format_melbourne),
-                "fulfilledAt": order.fulfilled_at.map(format_melbourne),
+                "createdAt": melbourne::datetime(order.created_at),
+                "paidAt": order.paid_at.map(melbourne::datetime),
+                "fulfilledAt": order.fulfilled_at.map(melbourne::datetime),
                 "totalCents": order.total,
                 "totalFormatted": money::format(order.total),
                 "amountRefundedCents": order.amount_refunded,
@@ -683,187 +638,4 @@ pub async fn show(Params(order_id): Params<i64>) -> laravel::Result<Page> {
             feedback => feedback_prop,
         },
     ))
-}
-
-pub async fn fulfill(
-    Params(order_id): Params<i64>,
-    Valid(input): Valid<HandOverOrdersRequest>,
-) -> laravel::Result<Redirect> {
-    let orders = Order::query()
-        .filter(Order::id.is_in(&input.order_ids))
-        .order_by(Order::id)
-        .get()
-        .await?;
-
-    let total_requested = orders.len();
-    let not_handed_over = hand_over(orders).await?;
-    let handed_over = total_requested.saturating_sub(not_handed_over.len());
-
-    if not_handed_over.is_empty() {
-        let msg = if handed_over == 1 {
-            "Marked fulfilled".to_owned()
-        } else {
-            format!("{handed_over} orders marked fulfilled")
-        };
-        inertia::flash("toast", msg)?;
-    } else {
-        let refs: Vec<String> = not_handed_over.iter().map(Order::reference).collect();
-        inertia::flash(
-            "toast",
-            format!(
-                "{handed_over} of {total_requested} marked fulfilled ({} had changed).",
-                refs.join(", ")
-            ),
-        )?;
-    }
-
-    Ok(Redirect::to(format!("/admin/orders/{order_id}")))
-}
-
-pub async fn bulk_fulfill(Valid(input): Valid<BulkFulfillRequest>) -> laravel::Result<Redirect> {
-    let orders = Order::query().filter(Order::id.is_in(&input.order_ids)).get().await?;
-
-    let mut fulfilled = 0usize;
-    for mut order in orders {
-        if OrderPayments::mark_fulfilled(&mut order).await? {
-            fulfilled += 1;
-        }
-    }
-
-    let noun = if fulfilled == 1 { "order" } else { "orders" };
-    inertia::flash("toast", format!("{fulfilled} {noun} marked fulfilled"))?;
-
-    Ok(Redirect::back())
-}
-
-pub async fn mark_cash_received(Params(order_id): Params<i64>) -> laravel::Result<Redirect> {
-    let mut order = Order::find_or_fail(order_id).await?;
-    OrderPayments::mark_cash_received(&mut order).await?;
-    inertia::flash("toast", "Marked paid")?;
-
-    Ok(Redirect::back())
-}
-
-pub async fn cancel_cash(Params(order_id): Params<i64>) -> laravel::Result<Redirect> {
-    let mut order = Order::find_or_fail(order_id).await?;
-    OrderPayments::cancel_cash_order(&mut order).await?;
-    inertia::flash("toast", "Order cancelled. Its stock is back on sale.")?;
-
-    Ok(Redirect::back())
-}
-
-pub async fn give_free_item(
-    Params(order_id): Params<i64>,
-    Valid(input): Valid<GiveFreeItemRequest>,
-) -> laravel::Result<Redirect> {
-    let mut order = Order::find_or_fail(order_id).await?;
-    let mut quantities = BTreeMap::new();
-    quantities.insert(input.drop_item_id, input.quantity);
-
-    if let Err(err) = give_free_items(&mut order, quantities).await {
-        inertia::flash("toast_error", err.to_string())?;
-    } else {
-        inertia::flash("toast", "Free item added. It’s come out of the drop’s stock.")?;
-    }
-
-    Ok(Redirect::to(format!("/admin/orders/{order_id}")))
-}
-
-pub async fn take_back_free_item_handler(
-    Params(order_id): Params<i64>,
-    Valid(input): Valid<TakeBackFreeItemRequest>,
-) -> laravel::Result<Redirect> {
-    let line = OrderItem::query()
-        .filter(OrderItem::id.eq(input.order_item_id) & OrderItem::order_id.eq(order_id))
-        .first()
-        .await?
-        .or_abort(404)?;
-
-    if let Err(err) = take_back_free_item(&line).await {
-        inertia::flash("toast_error", err.to_string())?;
-    } else {
-        inertia::flash("toast", "Free item removed. It’s back on sale.")?;
-    }
-
-    Ok(Redirect::to(format!("/admin/orders/{order_id}")))
-}
-
-pub async fn delivery_run_print(Params(drop_id): Params<i64>) -> laravel::Result<Page> {
-    let drop = Drop::find_or_fail(drop_id).await?;
-    let run = DeliveryRun::for_drop(&drop).await?;
-
-    let mut delivery_groups: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
-    for order in &run.deliveries {
-        let day_label = order
-            .delivery_day
-            .map(|d| d.format("%A %-d %B"))
-            .unwrap_or_else(|| "Either night".to_owned());
-
-        let addr = order.shipping_address.as_ref();
-        delivery_groups.entry(day_label).or_default().push(json!({
-            "id": order.id,
-            "reference": order.reference(),
-            "customerName": order.customer_name,
-            "phoneReadable": order.phone.as_deref().map(australian_mobile::readable),
-            "line1": addr.and_then(|a| a.line1.clone()),
-            "line2": addr.and_then(|a| a.line2.clone()),
-            "city": addr.and_then(|a| a.city.clone()),
-            "postalCode": addr.and_then(|a| a.postal_code.clone()),
-            "items": DeliveryRun::items(order),
-            "cashToCollect": DeliveryRun::cash_to_collect(order),
-        }));
-    }
-
-    let delivery_day_sections: Vec<serde_json::Value> = delivery_groups
-        .into_iter()
-        .map(|(day, orders)| json!({ "day": day, "orders": orders }))
-        .collect();
-
-    let pickups: Vec<serde_json::Value> = run
-        .pickups
-        .iter()
-        .map(|order| {
-            json!({
-                "id": order.id,
-                "reference": order.reference(),
-                "customerName": order.customer_name,
-                "phoneReadable": order.phone.as_deref().map(australian_mobile::readable),
-                "items": DeliveryRun::items(order),
-                "cashToCollect": DeliveryRun::cash_to_collect(order),
-            })
-        })
-        .collect();
-
-    Ok(inertia::render(
-        "admin/Orders/PrintDeliveryRun",
-        props! {
-            drop => json!({ "id": drop.id, "name": drop.name }),
-            deliveriesCount => run.deliveries.len(),
-            deliveryGroups => delivery_day_sections,
-            pickupsCount => run.pickups.len(),
-            pickups => pickups,
-        },
-    ))
-}
-
-pub async fn delivery_run_csv(Params(drop_id): Params<i64>) -> laravel::Result<Response> {
-    let drop = Drop::find_or_fail(drop_id).await?;
-    let run = DeliveryRun::for_drop(&drop).await?;
-    let csv = run.to_csv()?;
-    let slug = drop.name.slug();
-
-    Ok(Download::new(format!("delivery-run-{slug}.csv"), csv)
-        .content_type("text/csv; charset=utf-8")
-        .into_response())
-}
-
-pub async fn order_page_preview_json(Params(order_id): Params<i64>) -> laravel::Result<Response> {
-    let order = Order::find_or_fail(order_id).await?;
-    Ok(Json(json!({ "url": order.page_url() })).into_response())
-}
-
-fn format_melbourne(ts: laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%a %-d %b, %-I:%M%P"))
-        .unwrap_or_else(|_| ts.format("%a %-d %b, %-I:%M%P"))
 }

@@ -1,3 +1,4 @@
+use laravel::head;
 use laravel::http::{Redirect, Request, Response};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -18,7 +19,10 @@ use crate::mail::new_feedback::NewFeedbackNotification;
 use crate::mail::order_confirmation::OrderConfirmation;
 use crate::models::{DeliveryMethod, Order, OrderFeedback, OrderItem, OrderStatus, PaymentMethod};
 use crate::support::errors::DomainError;
+use crate::support::fonts::FontAssets;
+use crate::support::melbourne;
 use crate::support::money;
+use crate::support::responsive_images::ResponsiveImages;
 
 const CHANGEABLE_EITHER: &str = "either";
 
@@ -59,20 +63,21 @@ pub struct LeaveFeedbackInput {
     pub comment: Option<String>,
 }
 
-async fn find_placed_order(token: &str) -> laravel::Result<Order> {
-    if !Order::is_valid_access_token(token) {
+fn require_placed(order: &Order) -> laravel::Result<()> {
+    if !order.status.is_placed() {
         laravel::abort!(404);
     }
 
-    Order::query()
-        .filter(Order::access_token.eq(token) & Order::status.is_in(Order::placed_statuses().to_vec()))
-        .first()
-        .await?
-        .or_abort(404)
+    Ok(())
 }
 
-pub async fn show(Params(token): Params<String>, request: Request) -> laravel::Result<Response> {
-    let mut order = find_placed_order(&token).await?;
+pub async fn show(
+    mut order: Order,
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<Response> {
+    require_placed(&order)?;
     order
         .load((Order::items.with(OrderItem::product), Order::drop, Order::feedback))
         .await?;
@@ -81,7 +86,7 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
     let night_choices = delivery_night_choices_for(&order);
     let can_announce = can_announce_arrival(&order).await?;
 
-    let first_name = order.first_name().unwrap_or("friend").to_owned();
+    let first_name = order.first_name().map(str::to_owned);
     let is_refunded_in_full = order.is_refunded_in_full();
     let subheading = if is_refunded_in_full {
         "Your order has been refunded"
@@ -125,16 +130,16 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
         .collect();
 
     let paid_or_created = order.paid_at.unwrap_or(order.created_at);
-    let receipt_date = format_melbourne_date(&paid_or_created);
+    let receipt_date = melbourne::long_date(paid_or_created);
     let is_paid_for_receipt = order.paid_at.is_some() && order.status != OrderStatus::CashOwed;
-    let printed_date = format_melbourne_date(if is_paid_for_receipt {
-        order.paid_at.as_ref().unwrap_or(&order.created_at)
+    let printed_date = melbourne::long_date(if is_paid_for_receipt {
+        order.paid_at.unwrap_or(order.created_at)
     } else {
-        &order.created_at
+        order.created_at
     });
     let printed_status = if is_refunded_in_full {
         match order.refunded_at {
-            Some(ref refunded) => format!("Refunded {}", format_melbourne_date(refunded)),
+            Some(refunded) => format!("Refunded {}", melbourne::long_date(refunded)),
             None => "Refunded".to_owned(),
         }
     } else if is_paid_for_receipt {
@@ -208,14 +213,17 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
         parts.join(", ")
     });
 
-    let mut base = pages::base_layout_data(&request, &["source-sans", "cormorant", "caveat"]).await?;
+    head::merge(
+        pages::page_head(
+            &request,
+            &format!("Your order {reference}"),
+            "Your Ferguson Livestock order.",
+        )
+        .hidden_from_robots(),
+    );
+
+    let mut base = pages::base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant", "caveat"]);
     if let Some(obj) = base.as_object_mut() {
-        obj.insert(
-            "page_title".to_owned(),
-            json!(format!("Your order {reference} | Ferguson Livestock")),
-        );
-        obj.insert("page_description".to_owned(), json!("Your Ferguson Livestock order."));
-        obj.insert("page_robots".to_owned(), json!("noindex, nofollow"));
         obj.insert("ad_tracking".to_owned(), json!(false));
         obj.insert("first_name".to_owned(), json!(first_name));
         obj.insert("subheading".to_owned(), json!(subheading));
@@ -265,15 +273,15 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
         .into_response())
 }
 
-pub async fn change_night(Params(token): Params<String>, request: Request) -> laravel::Result<Redirect> {
-    let mut order = find_placed_order(&token).await?;
+pub async fn change_night(mut order: Order, request: Request) -> laravel::Result<Redirect> {
+    require_placed(&order)?;
     order.load(Order::drop).await?;
     let drop = order.drop.clone();
 
     let form = match request.validate::<ChangeNightInput>().await {
         Ok(form) => form,
         Err(ValidationError::Invalid(errors)) => {
-            return Ok(Redirect::to(order.page_path())
+            return Ok(redirect!(show, &order)
                 .with_fragment("delivery")
                 .with_errors(errors.for_form("night"))
                 .with_input(&request));
@@ -284,22 +292,20 @@ pub async fn change_night(Params(token): Params<String>, request: Request) -> la
     match change_delivery_night(order.clone(), &form.night).await {
         Ok(updated) => {
             let night_text = updated.delivery_night(Some(&drop)).unwrap_or_default();
-            Ok(Redirect::to(updated.page_path())
+            Ok(redirect!(show, &updated)
                 .with_fragment("delivery")
                 .with("order-page.night", format!("Done. We’ll deliver on {night_text}.")))
         }
         Err(err) if err.is::<DomainError>() => {
             let errors = InvalidInput::new().for_form("night").with("night", err.to_string());
-            Ok(Redirect::to(order.page_path())
-                .with_fragment("delivery")
-                .with_errors(errors))
+            Ok(redirect!(show, &order).with_fragment("delivery").with_errors(errors))
         }
         Err(err) => Err(err),
     }
 }
 
-pub async fn resend_email(Params(token): Params<String>) -> laravel::Result<Redirect> {
-    let order = find_placed_order(&token).await?;
+pub async fn resend_email(order: Order) -> laravel::Result<Redirect> {
+    require_placed(&order)?;
     let email = order.email.clone().or_abort(404)?;
 
     let key = format!("order-email:{}", order.id);
@@ -313,18 +319,18 @@ pub async fn resend_email(Params(token): Params<String>) -> laravel::Result<Redi
         format!("We’ve just sent it to {hint}. Give it a few minutes, and check your junk folder.")
     };
 
-    Ok(Redirect::to(order.page_path())
+    Ok(redirect!(show, &order)
         .with_fragment("email")
         .with("order-page.email", message))
 }
 
-pub async fn leave_feedback(Params(token): Params<String>, request: Request) -> laravel::Result<Redirect> {
-    let order = find_placed_order(&token).await?;
+pub async fn leave_feedback(order: Order, request: Request) -> laravel::Result<Redirect> {
+    require_placed(&order)?;
 
     let form = match request.validate::<LeaveFeedbackInput>().await {
         Ok(form) => form,
         Err(ValidationError::Invalid(errors)) => {
-            return Ok(Redirect::to(order.page_path())
+            return Ok(redirect!(show, &order)
                 .with_fragment("feedback")
                 .with_errors(errors.for_form("feedback"))
                 .with_input(&request));
@@ -369,13 +375,13 @@ pub async fn leave_feedback(Params(token): Params<String>, request: Request) -> 
         in_house::to(shop::EMAIL).queue(mail).await?;
     }
 
-    Ok(Redirect::to(order.page_path())
+    Ok(redirect!(show, &order)
         .with_fragment("feedback")
         .with("order-page.feedback", "Thank you! We read every one."))
 }
 
-pub async fn announce_arrival(Params(token): Params<String>) -> laravel::Result<Redirect> {
-    let mut order = find_placed_order(&token).await?;
+pub async fn announce_arrival(mut order: Order) -> laravel::Result<Redirect> {
+    require_placed(&order)?;
     order.load(Order::drop).await?;
 
     let phone = shop::PHONE_DISPLAY;
@@ -401,7 +407,7 @@ pub async fn announce_arrival(Params(token): Params<String>) -> laravel::Result<
         None => format!("Sorry, we couldn’t pass that on. Call or text us on {phone} and we’ll come out to meet you."),
     };
 
-    Ok(Redirect::to(order.page_path())
+    Ok(redirect!(show, &order)
         .with_fragment("arrival")
         .with("order-page.arrival", message))
 }
@@ -425,10 +431,4 @@ async fn also_in_text(order: &Order) -> laravel::Result<Vec<Order>> {
         .into_iter()
         .filter(|other| other.email.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(email)))
         .collect())
-}
-
-fn format_melbourne_date(ts: &laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%-d %B %Y"))
-        .unwrap_or_else(|_| ts.format("%-d %B %Y"))
 }

@@ -1,61 +1,10 @@
-{# Base page layout. Mirrors PHP components/layouts/app.blade.php with safe fallbacks for error pages. #}
+{# Base page layout with managed head metadata and globally shared storefront globals. #}
 {%- from "components.meta-pixel" import meta_pixel -%}
-{%- set _shop = shop|default({
-    "name": "Ferguson Livestock",
-    "brand": {
-        "short_description": "Pasture-raised Murray Grey beef boxes delivered from our family farm in Snake Valley to Ballarat and surrounding areas, or pick up from the farm.",
-        "promise": "Murray Grey beef, raised in Snake Valley and delivered personally to your door.",
-        "tagline": "Raised here. Delivered by us."
-    },
-    "location": {
-        "locality": "Snake Valley",
-        "region": "Victoria",
-        "proximity": "30 minutes west of Ballarat"
-    },
-    "og_image": {
-        "path": "/images/og.jpg",
-        "alt": "Daniel and Tahlia Ferguson with their Murray Grey cattle in Snake Valley",
-        "width": 1200,
-        "height": 630
-    },
-    "phone": {
-        "international": "+61458567378",
-        "display": "0458 567 378"
-    },
-    "email": "orders@fergusonlivestock.com",
-    "social": {
-        "facebook": "https://www.facebook.com/fergusonlivestock"
-    },
-    "primary_nav": [
-        {"label": "Home", "path": "/"},
-        {"label": "Beef Boxes", "path": "/beef-boxes"},
-        {"label": "Our Story", "path": "/our-story"},
-        {"label": "Delivery & Pickup", "path": "/delivery"},
-        {"label": "FAQ", "path": "/faq"},
-        {"label": "Contact", "path": "/contact"}
-    ],
-    "information_nav": [
-        {"label": "Join the wait list", "path": "/#waitlist"},
-        {"label": "Delivery areas", "path": "/delivery#delivery-areas"},
-        {"label": "Farm pickup", "path": "/delivery#farm-pickup"},
-        {"label": "Privacy policy", "path": "/privacy"}
-    ],
-    "drop_poll_ms": 15000
-}, true) -%}
-{%- set _site_url = site_url|default(url("/"), true)|trim("/") -%}
+{%- set _shop = shop -%}
 {%- set _path = request_path|default("/", true) -%}
-{%- set _title = page_title|default(_shop.name, true) -%}
-{%- set _description = page_description|default(_shop.brand.short_description, true) -%}
-{%- set _canonical = page_canonical|default(_site_url ~ (_path if _path == "/" else "/" ~ _path|trim("/")), true) -%}
-{%- set _robots = page_robots|default("index, follow", true) -%}
-{%- set _uses_default_image = page_image is not defined or page_image is none -%}
-{%- set _raw_image = _shop.og_image.path if _uses_default_image else page_image -%}
-{%- set _image = _raw_image if _raw_image is startingwith("http") else _site_url ~ _raw_image -%}
-{%- set _image_alt = page_image_alt|default(_shop.og_image.alt, true) -%}
 {%- set _ad_tracking = ad_tracking|default(true) -%}
 {%- set _pixel_id = meta_pixel_id|default("", true) -%}
 {%- set _extra_scripts = extra_scripts|default([], true) -%}
-{%- set _schemas = structured_data_scripts|default([], true) -%}
 {%- set _drop_status_url = drop_status_url|default(url("/api/drop"), true) -%}
 {%- set _drop_poll_ms = drop_poll_ms|default(_shop.drop_poll_ms, true) -%}
 <!DOCTYPE html>
@@ -64,41 +13,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
 
-    <title>{% block title %}{{ _title }}{% endblock %}</title>
-    <meta name="description" content="{% block description %}{{ _description }}{% endblock %}">
-    <link rel="canonical" href="{{ _canonical }}">
-    <meta name="robots" content="{% block robots %}{{ _robots }}{% endblock %}">
-    <meta name="author" content="{{ _shop.name }}">
-
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <link rel="manifest" href="/site.webmanifest">
-    <meta name="theme-color" content="#1a2e1a">
-    <meta name="apple-mobile-web-app-title" content="{{ _shop.name }}">
-
-    <meta property="og:type" content="website">
-    <meta property="og:url" content="{{ _canonical }}">
-    <meta property="og:title" content="{% block og_title %}{{ _title }}{% endblock %}">
-    <meta property="og:description" content="{% block og_description %}{{ _description }}{% endblock %}">
-    <meta property="og:image" content="{{ _image }}">
-    <meta property="og:image:alt" content="{{ _image_alt }}">
-    {% if _uses_default_image %}
-        <meta property="og:image:width" content="{{ _shop.og_image.width }}">
-        <meta property="og:image:height" content="{{ _shop.og_image.height }}">
-    {% endif %}
-    <meta property="og:site_name" content="{{ _shop.name }}">
-    <meta property="og:locale" content="en_AU">
-
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="{% block twitter_title %}{{ _title }}{% endblock %}">
-    <meta name="twitter:description" content="{% block twitter_description %}{{ _description }}{% endblock %}">
-    <meta name="twitter:image" content="{{ _image }}">
-    <meta name="twitter:image:alt" content="{{ _image_alt }}">
-
-    <meta name="geo.region" content="AU-VIC">
-    <meta name="geo.placename" content="{{ _shop.location.locality }}">
+    {{ head() }}
 
     {% block tracking %}
         {% if _ad_tracking and _pixel_id %}
@@ -115,10 +30,6 @@
     {% else %}
         {{ vite("resources/css/app.css", "resources/js/drop-status.js") }}
     {% endif %}
-
-    {% for schema_json in _schemas %}
-        <script type="application/ld+json">{{ schema_json|safe }}</script>
-    {% endfor %}
 
     {# Prefetches a page when a visitor hovers or presses on its link. Not JavaScript; browsers without support ignore it. #}
     <script type="speculationrules">

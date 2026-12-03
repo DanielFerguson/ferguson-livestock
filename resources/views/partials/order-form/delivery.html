@@ -7,7 +7,7 @@
                 <input type="radio" name="deliveryMethod" value="delivery" class="mt-1 h-5 w-5 accent-sage" data-delivery-method>
                 <span>
                     <span class="block font-semibold text-forest">Delivery, {{ drop.delivery_fee.price_formatted }}</span>
-                    <span class="block text-sm text-gray-600">{{ drop.delivery_weekdays ~ " night" if drop.delivery_weekdays is not none else "At night" }}, around the {{ shop.delivery.area_name }}.</span>
+                    <span class="block text-sm text-gray-600">{{ drop.delivery_weekdays ~ " evening (after 4pm)" if drop.delivery_weekdays is not none else "Evenings (after 4pm)" }}, within 60km of Ballarat.</span>
                 </span>
             </label>
         {% endif %}

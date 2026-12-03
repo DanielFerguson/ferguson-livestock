@@ -198,11 +198,20 @@ async fn drops_crud_items_preflight_early_access_and_announce(app: Application) 
     assert_eq!(broadcast.drop_id, Some(drop.id));
     assert!(broadcast.body.contains("Our next beef drop opens"));
 
-    // Duplicate & delete draft copy
+    // Duplicate & verify scoped binding rejects deleting an item via another drop
     app.post(format!("/admin/drops/{}/duplicate", drop.id))
         .with_cookies_from(&session)
         .await
         .assert_redirect();
+
+    let other_drop = Drop::first_where(Drop::id.ne(drop.id))
+        .await?
+        .expect("duplicated drop created");
+
+    app.delete(format!("/admin/drops/{}/items/{}", other_drop.id, item.id))
+        .with_cookies_from(&session)
+        .await
+        .assert_not_found();
 
     // Remove item & delete original draft drop
     app.delete(format!("/admin/drops/{}/items/{}", drop.id, item.id))
@@ -360,6 +369,18 @@ async fn orders_cash_fulfill_free_items_feedback_and_delivery_run(app: Applicati
 
     let fulfilled = Order::find_or_fail(order.id).await?;
     assert_eq!(fulfilled.status, OrderStatus::Fulfilled);
+
+    // Orders index uses native Paginator shape
+    app.get("/admin/orders")
+        .with_cookies_from(&session)
+        .await
+        .assert_inertia()
+        .component("admin/Orders/Index")
+        .has_count("orders.data", 1)
+        .equals("orders.current_page", 1)
+        .equals("orders.last_page", 1)
+        .equals("orders.per_page", 25)
+        .equals("orders.total", 1);
 
     // Feedback page
     create!(OrderFeedback {

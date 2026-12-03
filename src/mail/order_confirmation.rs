@@ -21,7 +21,11 @@ pub(crate) fn line_rows(order: &Order) -> Vec<MailLineRow> {
         .map(|item| MailLineRow {
             name: item.product.name.clone(),
             quantity: item.quantity,
-            total: money::format(item.line_total()),
+            total: if item.free {
+                "Free".to_owned()
+            } else {
+                money::format(item.line_total())
+            },
         })
         .collect()
 }
@@ -63,7 +67,9 @@ impl Mailable for OrderConfirmation {
                     delivery_method => self.order.delivery_method,
                     delivery_night => self.order.delivery_night(Some(&*self.order.drop)),
                     pickup_times => self.order.drop.pickup_times(),
+                    street => shop::LOCATION_STREET,
                     locality => shop::LOCATION_LOCALITY,
+                    farm_map_url => format!("{}/farm", shop.canonical_url()),
                     address_line1 => address.and_then(|a| a.line1.as_deref()),
                     address_line2 => address.and_then(|a| a.line2.as_deref()),
                     address_city => address.and_then(|a| a.city.as_deref()),

@@ -2,7 +2,7 @@ use laravel::db;
 use laravel::model::update;
 use laravel::queue::{Queueable, job};
 
-use crate::checkout::handle_stripe_event::HandleStripeEvent;
+use crate::checkout::handle_stripe_event;
 use crate::models::StripeEvent;
 
 #[derive(Queueable)]
@@ -26,7 +26,7 @@ impl ProcessStripeEvent {
             .update()
             .await?;
 
-        if let Err(err) = HandleStripeEvent::handle(&event).await {
+        if let Err(err) = handle_stripe_event::handle(&event).await {
             let message = err.to_string();
             let _ = update!(event {
                 last_error: Some(message),

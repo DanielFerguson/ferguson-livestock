@@ -1,7 +1,5 @@
 use laravel::console::{Console, command};
 use laravel::model::{create, update};
-use rand::Rng;
-use rand::distr::Alphanumeric;
 
 use crate::config::shop::ShopConfig;
 use crate::models::User;
@@ -155,12 +153,7 @@ pub async fn admin_enroll(
     };
 
     if generate_codes {
-        let codes = generate_recovery_codes();
-        let serialized = serde_json::to_string(&codes)?;
-        update!(user {
-            app_authentication_recovery_codes: Some(serialized),
-        })
-        .await?;
+        let codes = user.regenerate_recovery_codes().await?;
         console.new_line();
         console.info("Save these single-use recovery codes somewhere safe (shown once):");
         for code in &codes {
@@ -169,21 +162,4 @@ pub async fn admin_enroll(
     }
 
     Ok(())
-}
-
-fn generate_recovery_codes() -> Vec<String> {
-    let mut codes = Vec::with_capacity(8);
-    let mut rng = rand::rng();
-
-    for _ in 0..8 {
-        let raw: String = (&mut rng)
-            .sample_iter(&Alphanumeric)
-            .take(8)
-            .map(char::from)
-            .collect::<String>()
-            .to_ascii_uppercase();
-        codes.push(format!("{}-{}", &raw[..4], &raw[4..]));
-    }
-
-    codes
 }

@@ -16,10 +16,10 @@ function decodeLabel(label: string): string {
 }
 
 export function Pagination<T>({ paginator }: PaginationProps<T>) {
-    const currentPage = paginator.current_page ?? paginator.currentPage ?? 1;
-    const lastPage = paginator.last_page ?? paginator.lastPage ?? 1;
-    const prevUrl = paginator.prev_page_url ?? paginator.prevUrl ?? null;
-    const nextUrl = paginator.next_page_url ?? paginator.nextUrl ?? null;
+    const currentPage = paginator.current_page ?? 1;
+    const lastPage = paginator.last_page ?? 1;
+    const prevUrl = paginator.prev_page_url ?? null;
+    const nextUrl = paginator.next_page_url ?? null;
     const total = paginator.total ?? paginator.data.length;
 
     if (lastPage <= 1 && !prevUrl && !nextUrl) {

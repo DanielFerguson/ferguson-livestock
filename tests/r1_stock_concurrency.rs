@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use app::checkout::order_payments::OrderPayments;
-use app::checkout::start::{CheckoutRequest, StartCheckout};
+use app::checkout::order_payments;
+use app::checkout::start::{self as checkout_start, CheckoutRequest};
 use app::models::{Bundle, DeliveryMethod, Drop, DropItem, DropStatus, Order, OrderItem, OrderStatus, Product};
 use app::services::{CheckoutSession, CheckoutSessionStatus, FakePaymentGateway, PaymentGateway};
 use app::stock::ledger::{ReserveContext, SetAsideOrder, StockLedger};
@@ -916,7 +916,7 @@ async fn opposite_order_carts_bundles_and_release_pay_races_never_deadlock_or_ov
         })
         .await?;
 
-    // Test B: StartCheckout 25 buyers racing for 10 boxes end-to-end
+    // Test B: checkout_start::run 25 buyers racing for 10 boxes end-to-end
     let app_b = app.clone();
     let (drop2_id, box2_id) = app_b
         .clone()
@@ -937,7 +937,7 @@ async fn opposite_order_carts_bundles_and_release_pay_races_never_deadlock_or_ov
             app_i
                 .scope(async move || {
                     barrier_i.wait().await;
-                    let res = StartCheckout::run(CheckoutRequest {
+                    let res = checkout_start::run(CheckoutRequest {
                         drop_id: drop2_id,
                         quantities: qty_map(&[(box2_id, 1)]),
                         delivery_method: DeliveryMethod::Pickup,
@@ -1010,7 +1010,7 @@ async fn opposite_order_carts_bundles_and_release_pay_races_never_deadlock_or_ov
                 .scope(async move || {
                     let mut order = Order::find_or_fail(order_id).await?;
                     barrier_e.wait().await;
-                    let _ = OrderPayments::mark_expired(&mut order).await?;
+                    let _ = order_payments::mark_expired(&mut order).await?;
                     Ok::<_, laravel::Error>(())
                 })
                 .await
@@ -1035,7 +1035,7 @@ async fn opposite_order_carts_bundles_and_release_pay_races_never_deadlock_or_ov
                         shipping_address: None,
                     };
                     barrier_p.wait().await;
-                    let _ = OrderPayments::mark_paid(&mut order, &session).await?;
+                    let _ = order_payments::mark_paid(&mut order, &session).await?;
                     Ok::<_, laravel::Error>(())
                 })
                 .await

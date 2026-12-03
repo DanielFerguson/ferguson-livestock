@@ -27,19 +27,18 @@
 
     <div class="flex min-h-[80vh] items-center justify-center bg-cream-dark px-6 py-16">
         {% call confirmation_letter(
-            heading="Thanks for joining, " ~ (first_name|default("friend", true)) ~ "!",
-            subheading="You’re now on our wait list.",
+            heading=("Thanks for joining, " ~ first_name) if first_name else "Thanks for joining",
+            subheading="You’re on the wait list.",
             shop_name=shop.name,
             locality=shop.location.locality,
             actions=_actions
         ) %}
-            <p>We’re thrilled to have you join the Ferguson Livestock family. It means the world to us that you’re interested in supporting our small family farm.</p>
-            <p>Here’s what happens next: when our next beef drop is ready, we’ll send you a text message with all the details and a link to order.</p>
+            <p>Thanks for putting your name down. When our next beef drop is ready, we’ll text you with what’s available and a link to order.</p>
             {% if confirmation_coming %}
-                <p>We’ll also send you a quick text to confirm you’re on the list. If you joined after 8pm, it’ll come just after 8am. If it never turns up, call us on <a class="underline" href="tel:{{ shop.phone.international }}">{{ shop.phone.display }}</a> and we’ll check your number.</p>
+                <p>We’ll also send a quick text to confirm you’re on the list. If you joined after 8pm, it’ll come just after 8am. If it doesn’t turn up, call us on <a class="underline" href="tel:{{ shop.phone.international }}">{{ shop.phone.display }}</a> and we’ll check your number.</p>
             {% endif %}
-            <p>No spam and no weekly newsletters—just a friendly heads-up when it’s time to stock your freezer.</p>
-            <p>In the meantime, feel free to share this with friends and family who might be interested. The more, the merrier!</p>
+            <p>No spam and no weekly newsletters, just a heads-up when boxes are open to order.</p>
+            <p>If you know someone around Ballarat who’d like farm-direct beef, feel free to pass the link on.</p>
         {% endcall %}
     </div>
 {%- endblock -%}

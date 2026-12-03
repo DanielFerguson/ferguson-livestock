@@ -1,28 +1,22 @@
 use std::collections::HashMap;
 
 use laravel::auth::Authenticated;
-use laravel::container::Inject;
-use laravel::http::{Json, Redirect, Response};
+use laravel::http::Redirect;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::actions::broadcasts::{
-    SaveBroadcast, SaveBroadcastInput, ScheduleBroadcast, SendBroadcastNow, SendBroadcastTest, UnscheduleBroadcast,
-};
-use crate::config::shop;
-use crate::http::handlers::admin::drops::parse_melbourne_datetime;
+use crate::actions::broadcasts::{self, SaveBroadcastInput};
 use crate::models::{BroadcastStatus, Drop, SmsBroadcast, SmsMessage, SmsStatus, Subscriber, User};
-use crate::services::sms_gateway::SmsGateway;
 use crate::sms::broadcast_preview::BroadcastPreview;
 use crate::sms::quiet_hours::QuietHours;
 use crate::sms::text::SmsText;
 use crate::sms::twilio_errors::TwilioErrors;
 use crate::support::australian_mobile;
 use crate::support::errors::DomainError;
-use crate::support::money;
+use crate::support::{melbourne, money};
 
 #[laravel::query]
 pub struct BroadcastListFilters {
@@ -54,35 +48,6 @@ pub struct SaveBroadcastRequest {
     pub drop_id: Option<i64>,
 }
 
-#[laravel::input]
-#[validate(authenticated)]
-pub struct PreviewBroadcastRequest {
-    #[serde(default)]
-    pub body: String,
-    #[serde(default)]
-    pub audience_scope: String,
-    #[serde(default)]
-    pub postcodes: Vec<String>,
-    #[serde(default)]
-    pub subscriber_ids: Vec<i64>,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct ScheduleBroadcastRequest {
-    #[validate(required)]
-    pub scheduled_for: String,
-    #[serde(default)]
-    pub send_during_quiet_hours: bool,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct SendBroadcastNowRequest {
-    #[serde(default)]
-    pub send_during_quiet_hours: bool,
-}
-
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BroadcastRow {
@@ -109,7 +74,7 @@ pub async fn index(Query(filters): Query<BroadcastListFilters>) -> laravel::Resu
 
     let broadcasts = query.paginate(25).await?.with_query_string().map(|b| {
         let status = b.status();
-        let when_label = b.started_at.or(b.scheduled_for).map(format_melbourne);
+        let when_label = b.started_at.or(b.scheduled_for).map(melbourne::datetime_with_year);
         let messages_count = b.messages.count();
         BroadcastRow {
             id: b.id,
@@ -153,7 +118,7 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let (postcodes, subscriber_ids) = resolve_audience(&input.audience_scope, &input.postcodes, &input.subscriber_ids);
 
-    let saved = match SaveBroadcast::run(
+    let saved = match broadcasts::save(
         None,
         SaveBroadcastInput {
             body: Some(input.body),
@@ -171,26 +136,21 @@ pub async fn store(
 
     inertia::flash("toast", "Broadcast drafted")?;
 
-    Ok(Redirect::to(format!("/admin/sms-broadcasts/{}", saved.id)))
+    Ok(redirect!(show, &saved))
 }
 
 pub async fn show(
-    Params(broadcast_id): Params<i64>,
+    mut sms_broadcast: SmsBroadcast,
     Query(filters): Query<BroadcastShowFilters>,
 ) -> laravel::Result<Page> {
-    let broadcast = SmsBroadcast::query()
-        .filter(SmsBroadcast::id.eq(broadcast_id))
-        .with(SmsBroadcast::drop)
-        .first()
-        .await?
-        .or_abort(404)?;
+    sms_broadcast.load(SmsBroadcast::drop).await?;
 
-    let status = broadcast.status();
-    let preview = BroadcastPreview::of(&broadcast).await?;
+    let status = sms_broadcast.status();
+    let preview = BroadcastPreview::of(&sms_broadcast).await?;
 
     let mut recipients_query = SmsMessage::query()
         .with(SmsMessage::subscriber)
-        .filter(SmsMessage::sms_broadcast_id.eq(broadcast.id))
+        .filter(SmsMessage::sms_broadcast_id.eq(sms_broadcast.id))
         .order_by(SmsMessage::id);
 
     if filters.recipient_status != "all"
@@ -209,21 +169,21 @@ pub async fn show(
             "statusLabel": msg.status.label(),
             "statusColor": msg.status.color(),
             "errorReason": TwilioErrors::explain(msg.error_code),
-            "sentAt": msg.sent_at.map(format_time_only),
-            "deliveredAt": msg.delivered_at.map(format_time_only),
+            "sentAt": msg.sent_at.map(melbourne::time),
+            "deliveredAt": msg.delivered_at.map(melbourne::time),
         })
     });
 
-    let results_summary = if broadcast.started_at.is_some() {
-        Some(summarize_results(broadcast.id).await?)
+    let results_summary = if sms_broadcast.started_at.is_some() {
+        Some(summarize_results(sms_broadcast.id).await?)
     } else {
         None
     };
 
-    let default_schedule = broadcast
+    let default_schedule = sms_broadcast
         .scheduled_for
-        .or_else(|| broadcast.drop.as_ref().map(|d| d.opens_at))
-        .map(format_melbourne_input);
+        .or_else(|| sms_broadcast.drop.as_ref().map(|d| d.opens_at))
+        .map(melbourne::input);
 
     let in_quiet_hours_now = QuietHours::contains(laravel::now().timestamp());
 
@@ -231,8 +191,8 @@ pub async fn show(
         "admin/Broadcasts/Show",
         props! {
             broadcast => json!({
-                "id": broadcast.id,
-                "body": broadcast.body,
+                "id": sms_broadcast.id,
+                "body": sms_broadcast.body,
                 "fullText": preview.text.text,
                 "lengthSummary": preview.length(),
                 "alphabetWarning": preview.alphabet_warning(),
@@ -243,10 +203,10 @@ pub async fn show(
                 "statusColor": status.color(),
                 "isEditable": status.is_editable(),
                 "isScheduled": status == BroadcastStatus::Scheduled,
-                "hasStarted": broadcast.started_at.is_some(),
-                "audienceLabel": broadcast.audience_label(),
-                "whenLabel": broadcast.started_at.or(broadcast.scheduled_for).map(format_melbourne_with_tz),
-                "dropName": broadcast.drop.as_ref().map(|d| d.name.clone()),
+                "hasStarted": sms_broadcast.started_at.is_some(),
+                "audienceLabel": sms_broadcast.audience_label(),
+                "whenLabel": sms_broadcast.started_at.or(sms_broadcast.scheduled_for).map(melbourne::datetime_with_tz),
+                "dropName": sms_broadcast.drop.as_ref().map(|d| d.name.clone()),
                 "defaultScheduleFor": default_schedule,
                 "resultsSummary": results_summary,
             }),
@@ -257,23 +217,22 @@ pub async fn show(
     ))
 }
 
-pub async fn edit(Params(broadcast_id): Params<i64>) -> laravel::Result<Page> {
-    let broadcast = SmsBroadcast::find_or_fail(broadcast_id).await?;
-    let (postcode_options, subscriber_options, drop_options) = form_options(broadcast.subscriber_ids()).await?;
+pub async fn edit(sms_broadcast: SmsBroadcast) -> laravel::Result<Page> {
+    let (postcode_options, subscriber_options, drop_options) = form_options(sms_broadcast.subscriber_ids()).await?;
 
-    let audience_scope = if !broadcast.subscriber_ids().is_empty() {
+    let audience_scope = if !sms_broadcast.subscriber_ids().is_empty() {
         "subscribers"
-    } else if !broadcast.postcodes().is_empty() {
+    } else if !sms_broadcast.postcodes().is_empty() {
         "postcodes"
     } else {
         "everyone"
     };
 
     let initial_preview = build_preview_prop(
-        &broadcast.body,
+        &sms_broadcast.body,
         audience_scope,
-        broadcast.postcodes(),
-        broadcast.subscriber_ids(),
+        sms_broadcast.postcodes(),
+        sms_broadcast.subscriber_ids(),
     )
     .await?;
 
@@ -281,13 +240,13 @@ pub async fn edit(Params(broadcast_id): Params<i64>) -> laravel::Result<Page> {
         "admin/Broadcasts/Edit",
         props! {
             broadcast => json!({
-                "id": broadcast.id,
-                "body": broadcast.body,
+                "id": sms_broadcast.id,
+                "body": sms_broadcast.body,
                 "audienceScope": audience_scope,
-                "postcodes": broadcast.postcodes(),
-                "subscriberIds": broadcast.subscriber_ids(),
-                "dropId": broadcast.drop_id,
-                "isEditable": broadcast.status().is_editable(),
+                "postcodes": sms_broadcast.postcodes(),
+                "subscriberIds": sms_broadcast.subscriber_ids(),
+                "dropId": sms_broadcast.drop_id,
+                "isEditable": sms_broadcast.status().is_editable(),
             }),
             postcodeOptions => postcode_options,
             subscriberOptions => subscriber_options,
@@ -299,14 +258,13 @@ pub async fn edit(Params(broadcast_id): Params<i64>) -> laravel::Result<Page> {
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
-    Params(broadcast_id): Params<i64>,
+    sms_broadcast: SmsBroadcast,
     Valid(input): Valid<SaveBroadcastRequest>,
 ) -> laravel::Result<Redirect> {
-    let existing = SmsBroadcast::find_or_fail(broadcast_id).await?;
     let (postcodes, subscriber_ids) = resolve_audience(&input.audience_scope, &input.postcodes, &input.subscriber_ids);
 
-    let saved = match SaveBroadcast::run(
-        Some(existing),
+    let saved = match broadcasts::save(
+        Some(sms_broadcast),
         SaveBroadcastInput {
             body: Some(input.body),
             postcodes: Some(postcodes),
@@ -323,134 +281,26 @@ pub async fn update(
 
     inertia::flash("toast", "Saved broadcast")?;
 
-    Ok(Redirect::to(format!("/admin/sms-broadcasts/{}", saved.id)))
+    Ok(redirect!(show, &saved))
 }
 
-pub async fn destroy(Params(broadcast_id): Params<i64>) -> laravel::Result<Redirect> {
-    let broadcast = SmsBroadcast::find_or_fail(broadcast_id).await?;
-    if !broadcast.status().is_editable() {
+pub async fn destroy(sms_broadcast: SmsBroadcast) -> laravel::Result<Redirect> {
+    if !sms_broadcast.status().is_editable() {
         inertia::flash(
             "toast_error",
             "This broadcast has already started sending and cannot be deleted.",
         )?;
-        return Ok(Redirect::to(format!("/admin/sms-broadcasts/{broadcast_id}")));
+        return Ok(redirect!(show, &sms_broadcast));
     }
 
-    SmsBroadcast::query()
-        .filter(SmsBroadcast::id.eq(broadcast.id))
-        .delete()
-        .await?;
+    sms_broadcast.delete().await?;
 
     inertia::flash("toast", "Broadcast deleted")?;
 
-    Ok(Redirect::to("/admin/sms-broadcasts"))
+    Ok(redirect!(index))
 }
 
-pub async fn preview(Valid(input): Valid<PreviewBroadcastRequest>) -> laravel::Result<Response> {
-    let scope = if input.audience_scope.is_empty() {
-        "everyone"
-    } else {
-        input.audience_scope.as_str()
-    };
-
-    let prop = build_preview_prop(&input.body, scope, &input.postcodes, &input.subscriber_ids).await?;
-    Ok(Json(prop).into_response())
-}
-
-pub async fn send_test(sms: Inject<dyn SmsGateway>, Params(broadcast_id): Params<i64>) -> laravel::Result<Redirect> {
-    let broadcast = SmsBroadcast::find_or_fail(broadcast_id).await?;
-
-    match SendBroadcastTest::run(&*sms, &broadcast).await {
-        Ok(phone) => {
-            inertia::flash("toast", format!("Test sent to {}", australian_mobile::format(&phone)))?;
-        }
-        Err(err) => {
-            inertia::flash("toast_error", err.to_string())?;
-        }
-    }
-
-    Ok(Redirect::to(format!("/admin/sms-broadcasts/{broadcast_id}")))
-}
-
-pub async fn schedule(
-    Params(broadcast_id): Params<i64>,
-    Valid(input): Valid<ScheduleBroadcastRequest>,
-) -> laravel::Result<Redirect> {
-    let broadcast = SmsBroadcast::find_or_fail(broadcast_id).await?;
-    let Some(at) = parse_melbourne_datetime(&input.scheduled_for) else {
-        invalid!(scheduled_for => "Enter a valid date and time.");
-    };
-
-    match ScheduleBroadcast::run(broadcast, at, input.send_during_quiet_hours).await {
-        Ok(saved) => {
-            let formatted = saved.scheduled_for.map(format_melbourne).unwrap_or_default();
-            inertia::flash("toast", format!("Scheduled for {formatted}"))?;
-        }
-        Err(err) => {
-            if let Some(DomainError::CannotChangeBroadcast { message, .. }) = err.downcast_ref::<DomainError>() {
-                inertia::flash("toast_error", message.clone())?;
-            } else {
-                return Err(err);
-            }
-        }
-    }
-
-    Ok(Redirect::to(format!("/admin/sms-broadcasts/{broadcast_id}")))
-}
-
-pub async fn unschedule(Params(broadcast_id): Params<i64>) -> laravel::Result<Redirect> {
-    let broadcast = SmsBroadcast::find_or_fail(broadcast_id).await?;
-    match UnscheduleBroadcast::run(broadcast).await {
-        Ok(_) => {
-            inertia::flash("toast", "Back to a draft")?;
-        }
-        Err(err) => {
-            inertia::flash("toast_error", err.to_string())?;
-        }
-    }
-
-    Ok(Redirect::to(format!("/admin/sms-broadcasts/{broadcast_id}")))
-}
-
-pub async fn send_now(
-    Params(broadcast_id): Params<i64>,
-    Valid(input): Valid<SendBroadcastNowRequest>,
-) -> laravel::Result<Redirect> {
-    let mut broadcast = SmsBroadcast::find_or_fail(broadcast_id).await?;
-
-    match SendBroadcastNow::run(&mut broadcast, input.send_during_quiet_hours).await {
-        Ok(queued) => {
-            let noun = if queued == 1 { "subscriber" } else { "subscribers" };
-            inertia::flash("toast", format!("Sending to {queued} {noun}"))?;
-        }
-        Err(err) => {
-            if let Some(DomainError::CannotChangeBroadcast { message, .. }) = err.downcast_ref::<DomainError>() {
-                inertia::flash("toast_error", message.clone())?;
-            } else {
-                return Err(err);
-            }
-        }
-    }
-
-    Ok(Redirect::to(format!("/admin/sms-broadcasts/{broadcast_id}")))
-}
-
-fn resolve_audience(scope: &str, postcodes: &[String], subscriber_ids: &[i64]) -> (Vec<String>, Vec<i64>) {
-    match scope {
-        "postcodes" => (
-            postcodes
-                .iter()
-                .map(|p| p.trim().to_owned())
-                .filter(|p| !p.is_empty())
-                .collect(),
-            Vec::new(),
-        ),
-        "subscribers" => (Vec::new(), subscriber_ids.to_vec()),
-        _ => (Vec::new(), Vec::new()),
-    }
-}
-
-async fn build_preview_prop(
+pub(crate) async fn build_preview_prop(
     body: &str,
     scope: &str,
     postcodes: &[String],
@@ -480,6 +330,21 @@ async fn build_preview_prop(
         "alphabetWarning": preview.alphabet_warning(),
         "quietHoursWarning": preview.quiet_hours_warning(),
     }))
+}
+
+fn resolve_audience(scope: &str, postcodes: &[String], subscriber_ids: &[i64]) -> (Vec<String>, Vec<i64>) {
+    match scope {
+        "postcodes" => (
+            postcodes
+                .iter()
+                .map(|p| p.trim().to_owned())
+                .filter(|p| !p.is_empty())
+                .collect(),
+            Vec::new(),
+        ),
+        "subscribers" => (Vec::new(), subscriber_ids.to_vec()),
+        _ => (Vec::new(), Vec::new()),
+    }
 }
 
 async fn form_options(
@@ -604,28 +469,4 @@ fn handle_broadcast_validation_error(err: laravel::Error) -> laravel::Result<Red
         invalid!(body => message.clone());
     }
     Err(err)
-}
-
-fn format_melbourne_input(ts: laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%Y-%m-%dT%H:%M"))
-        .unwrap_or_else(|_| ts.format("%Y-%m-%dT%H:%M"))
-}
-
-fn format_melbourne(ts: laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%a %-d %b %Y, %-I:%M%P"))
-        .unwrap_or_else(|_| ts.format("%a %-d %b %Y, %-I:%M%P"))
-}
-
-fn format_melbourne_with_tz(ts: laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%a %-d %b %Y, %-I:%M%P %Z"))
-        .unwrap_or_else(|_| ts.format("%a %-d %b %Y, %-I:%M%P"))
-}
-
-fn format_time_only(ts: laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%-I:%M%P"))
-        .unwrap_or_else(|_| ts.format("%-I:%M%P"))
 }

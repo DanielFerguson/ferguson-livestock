@@ -3,17 +3,15 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::auth::Authenticated;
 use laravel::http::{Json, Redirect, Request, Response};
 use laravel::inertia::{self, Page, props};
-use laravel::model::{create, update};
+use laravel::model::create;
 use laravel::prelude::*;
-use rand::Rng;
-use rand::distr::Alphanumeric;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use webauthn_rs::prelude::{CredentialID, PasskeyRegistration, RegisterPublicKeyCredential};
 
-use crate::config::shop;
 use crate::http::handlers::admin::auth::{build_webauthn, remaining_recovery_codes_count};
 use crate::models::{User, WebauthnCredential};
+use crate::support::melbourne;
 
 const REGISTRATION_STATE_SESSION_KEY: &str = "webauthn.registration_state";
 
@@ -59,8 +57,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         .map(|cred| PasskeyRow {
             id: cred.id,
             name: cred.name.clone(),
-            last_used_at: cred.last_used_at.map(format_melbourne),
-            created_at: format_melbourne(cred.created_at),
+            last_used_at: cred.last_used_at.map(melbourne::datetime_with_year),
+            created_at: melbourne::datetime_with_year(cred.created_at),
         })
         .collect();
 
@@ -193,7 +191,7 @@ pub async fn register_verify(Authenticated(user): Authenticated<User>, request: 
         "passkey": {
             "id": saved.id,
             "name": saved.name,
-            "createdAt": format_melbourne(saved.created_at),
+            "createdAt": melbourne::datetime_with_year(saved.created_at),
         }
     }))
     .into_response())
@@ -201,13 +199,9 @@ pub async fn register_verify(Authenticated(user): Authenticated<User>, request: 
 
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
-    Params(credential_id): Params<i64>,
+    webauthn_credential: WebauthnCredential,
 ) -> laravel::Result<Redirect> {
-    let credential = WebauthnCredential::query()
-        .filter(WebauthnCredential::id.eq(credential_id) & WebauthnCredential::user_id.eq(user.id))
-        .first()
-        .await?
-        .or_abort(404)?;
+    laravel::abort_unless(webauthn_credential.user_id == user.id, 404)?;
 
     let total = WebauthnCredential::query()
         .filter(WebauthnCredential::user_id.eq(user.id))
@@ -219,30 +213,22 @@ pub async fn destroy(
             "toast_error",
             "You can’t remove your last passkey outside local development. Add another passkey first.",
         )?;
-        return Ok(Redirect::to("/admin/passkeys"));
+        return Ok(redirect!(index));
     }
 
-    let name = credential.name.clone();
-    WebauthnCredential::query()
-        .filter(WebauthnCredential::id.eq(credential.id))
-        .delete()
-        .await?;
+    let name = webauthn_credential.name.clone();
+    webauthn_credential.delete().await?;
 
     inertia::flash("toast", format!("Removed passkey “{name}”."))?;
 
-    Ok(Redirect::to("/admin/passkeys"))
+    Ok(redirect!(index))
 }
 
 pub async fn regenerate_recovery(
     Authenticated(mut user): Authenticated<User>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let codes = generate_recovery_codes();
-    let serialized = serde_json::to_string(&codes)?;
-    update!(user {
-        app_authentication_recovery_codes: Some(serialized),
-    })
-    .await?;
+    let codes = user.regenerate_recovery_codes().await?;
 
     request.session()?.flash("new_recovery_codes", &codes);
     inertia::flash(
@@ -250,32 +236,9 @@ pub async fn regenerate_recovery(
         "New recovery codes generated. Save them now — they’re shown once.",
     )?;
 
-    Ok(Redirect::to("/admin/passkeys"))
-}
-
-fn generate_recovery_codes() -> Vec<String> {
-    let mut codes = Vec::with_capacity(8);
-    let mut rng = rand::rng();
-
-    for _ in 0..8 {
-        let raw: String = (&mut rng)
-            .sample_iter(&Alphanumeric)
-            .take(8)
-            .map(char::from)
-            .collect::<String>()
-            .to_ascii_uppercase();
-        codes.push(format!("{}-{}", &raw[..4], &raw[4..]));
-    }
-
-    codes
+    Ok(redirect!(index))
 }
 
 fn json_error(status: StatusCode, message: &str) -> Response {
     (status, Json(serde_json::json!({ "message": message }))).into_response()
-}
-
-fn format_melbourne(ts: laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%a %-d %b %Y, %-I:%M%P"))
-        .unwrap_or_else(|_| ts.format("%a %-d %b %Y, %-I:%M%P"))
 }

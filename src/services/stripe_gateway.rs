@@ -19,14 +19,6 @@ pub const STRIPE_API_BASE: &str = "https://api.stripe.com/v1";
 pub const STRIPE_API_VERSION: &str = "2026-08-26.dahlia";
 pub const WEBHOOK_TOLERANCE_SECONDS: i64 = 300;
 
-fn stripe_api_base() -> String {
-    std::env::var("STRIPE_API_BASE")
-        .ok()
-        .map(|s| s.trim().trim_end_matches('/').to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| STRIPE_API_BASE.to_owned())
-}
-
 type HmacSha256 = Hmac<Sha256>;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -42,29 +34,32 @@ pub struct WebhookSignatureError;
 
 pub struct StripePaymentGateway {
     secret: String,
+    api_base: String,
     http: Client,
 }
 
 impl StripePaymentGateway {
     pub fn new(secret: impl Into<String>) -> Self {
+        Self::with_api_base(secret, STRIPE_API_BASE)
+    }
+
+    pub fn with_api_base(secret: impl Into<String>, api_base: impl Into<String>) -> Self {
         let http = Client::new()
             .timeout(15.seconds())
             .configure_transport(|t| t.connect_timeout(Duration::from_secs(5)));
 
         Self {
             secret: secret.into(),
+            api_base: api_base.into(),
             http,
         }
     }
 
     pub fn from_config() -> Self {
-        let secret = laravel::config()
-            .section::<StripeConfig>()
-            .secret
-            .clone()
-            .unwrap_or_default();
+        let app_config = laravel::config();
+        let stripe = app_config.section::<StripeConfig>();
 
-        Self::new(secret)
+        Self::with_api_base(stripe.secret.clone().unwrap_or_default(), stripe.api_base().to_owned())
     }
 
     pub fn verify_webhook_signature(
@@ -150,8 +145,7 @@ impl StripePaymentGateway {
 
     fn request(&self, method: Method, path: &str) -> laravel::Result<client::PendingRequest> {
         let secret = self.secret()?;
-        let base = stripe_api_base();
-        let url = format!("{base}{path}");
+        let url = format!("{}{path}", self.api_base);
 
         Ok(self
             .http

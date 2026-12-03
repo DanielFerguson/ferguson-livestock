@@ -5,9 +5,7 @@ use rmcp::{ErrorData, RoleServer, schemars};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::actions::broadcasts::{
-    SaveBroadcast, SaveBroadcastInput, ScheduleBroadcast, SendBroadcastNow, SendBroadcastTest, UnscheduleBroadcast,
-};
+use crate::actions::broadcasts::{self, SaveBroadcastInput};
 use crate::mcp::support::{
     BroadcastFingerprint, ConfirmationTokens, Presenter, destructive_annotations, non_destructive_annotations,
     parse_melbourne_datetime, read_only_annotations, run_audited_change, token_from_context, tool_error, tool_json,
@@ -364,7 +362,7 @@ async fn draft_broadcast(
     let created_by = actor.as_ref().map(|t| t.user_id);
 
     run_audited_change("draft-broadcast", &raw, actor.as_ref(), || async {
-        let broadcast = SaveBroadcast::run(None, changes, created_by).await?;
+        let broadcast = broadcasts::save(None, changes, created_by).await?;
         Ok(json!({
             "drafted": true,
             "broadcast": Presenter::broadcast(&broadcast).await?,
@@ -393,7 +391,7 @@ async fn draft_drop_announcement(
 
     run_audited_change("draft-drop-announcement", &raw, actor.as_ref(), || async {
         let body = DropAnnouncement::body_for(&drop);
-        let broadcast = SaveBroadcast::run(
+        let broadcast = broadcasts::save(
             None,
             SaveBroadcastInput {
                 body: Some(body),
@@ -471,7 +469,7 @@ async fn update_broadcast(
     let actor = token_from_context(&ctx);
 
     run_audited_change("update-broadcast", &raw, actor.as_ref(), || async {
-        let updated = SaveBroadcast::run(Some(broadcast), changes, None).await?;
+        let updated = broadcasts::save(Some(broadcast), changes, None).await?;
         Ok(json!({
             "updated": true,
             "broadcast": Presenter::broadcast(&updated).await?,
@@ -501,7 +499,7 @@ async fn send_broadcast_test(
     let actor = token_from_context(&ctx);
 
     run_audited_change("send-broadcast-test", &raw, actor.as_ref(), || async {
-        let phone = SendBroadcastTest::run(&*sms, &broadcast).await?;
+        let phone = broadcasts::send_test(&*sms, &broadcast).await?;
         Ok(json!({
             "sent_to": australian_mobile::format(&phone),
         }))
@@ -539,12 +537,12 @@ async fn preview_broadcast(
     let send_now_fp = BroadcastFingerprint::build(&broadcast, preview.recipients, None, ack).await;
     let schedule_fp = BroadcastFingerprint::build(&broadcast, preview.recipients, send_at, ack).await;
 
-    let send_now_blocker = SendBroadcastNow::blocker(&broadcast, ack)
+    let send_now_blocker = broadcasts::send_now_blocker(&broadcast, ack)
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
         .map(|(_, msg)| msg);
 
-    let mut schedule_blocker = send_at.and_then(|at| ScheduleBroadcast::blocker(&broadcast, at, ack));
+    let mut schedule_blocker = send_at.and_then(|at| broadcasts::schedule_blocker(&broadcast, at, ack));
     if send_at.is_some() && preview.recipients == 0 && schedule_blocker.is_none() {
         schedule_blocker = Some("No one subscribed matches this audience, so there is nobody to send to.".to_owned());
     }
@@ -662,7 +660,7 @@ async fn schedule_broadcast(
     }
 
     run_audited_change("schedule-broadcast", &raw, actor.as_ref(), || async {
-        let scheduled = ScheduleBroadcast::run(broadcast, send_at, ack).await?;
+        let scheduled = broadcasts::schedule(broadcast, send_at, ack).await?;
         Ok(json!({
             "scheduled": true,
             "broadcast": Presenter::broadcast(&scheduled).await?,
@@ -712,7 +710,7 @@ async fn send_broadcast_now(
     }
 
     run_audited_change("send-broadcast-now", &raw, actor.as_ref(), || async {
-        let queued = SendBroadcastNow::run(&mut broadcast, ack).await?;
+        let queued = broadcasts::send_now(&mut broadcast, ack).await?;
         Ok(json!({
             "sending": true,
             "queued": queued,
@@ -740,7 +738,7 @@ async fn unschedule_broadcast(
     let actor = token_from_context(&ctx);
 
     run_audited_change("unschedule-broadcast", &raw, actor.as_ref(), || async {
-        let unscheduled = UnscheduleBroadcast::run(broadcast).await?;
+        let unscheduled = broadcasts::unschedule(broadcast).await?;
         Ok(json!({
             "unscheduled": true,
             "broadcast": Presenter::broadcast(&unscheduled).await?,

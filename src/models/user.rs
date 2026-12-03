@@ -1,11 +1,9 @@
-use laravel::auth::{Authenticatable, RememberToken, policy};
+use laravel::auth::{Access, Authenticatable, RememberToken, policy};
 use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model, update};
 use laravel::time::Timestamp;
-use rand::Rng;
-use rand::distr::Alphanumeric;
 use subtle::ConstantTimeEq;
 
 use crate::config::shop::ShopConfig;
@@ -59,23 +57,17 @@ impl User {
         PushSubscription::for_user(self).await
     }
 
+    pub fn generate_recovery_codes() -> Vec<String> {
+        (0..8)
+            .map(|_| {
+                let raw = laravel::str::random(8).to_ascii_uppercase();
+                format!("{}-{}", &raw[..4], &raw[4..])
+            })
+            .collect()
+    }
+
     pub async fn regenerate_recovery_codes(&mut self) -> laravel::Result<Vec<String>> {
-        let codes = {
-            let mut codes = Vec::with_capacity(8);
-            let mut rng = rand::rng();
-
-            for _ in 0..8 {
-                let raw: String = (&mut rng)
-                    .sample_iter(&Alphanumeric)
-                    .take(8)
-                    .map(char::from)
-                    .collect::<String>()
-                    .to_ascii_uppercase();
-                codes.push(format!("{}-{}", &raw[..4], &raw[4..]));
-            }
-
-            codes
-        };
+        let codes = Self::generate_recovery_codes();
 
         let serialized = serde_json::to_string(&codes)?;
         update!(self {
@@ -132,8 +124,12 @@ pub struct AdminPolicy;
 
 #[policy]
 impl AdminPolicy {
-    pub fn access(user: &User) -> bool {
-        user.can_access_admin()
+    pub fn access(user: &User) -> Access {
+        if user.can_access_admin() {
+            Access::allow()
+        } else {
+            Access::deny("You are not authorized to access the admin panel.")
+        }
     }
 }
 
@@ -162,6 +158,6 @@ impl UserFactory {
             .filter(|e| !e.trim().is_empty())
             .unwrap_or_else(|| "admin@fergusonlivestock.com.au".to_owned());
 
-        self.state(move |user, _| user.name("Daniel Ferguson").email(&email))
+        self.state(move |user, _| user.name("Dan Ferguson").email(&email))
     }
 }

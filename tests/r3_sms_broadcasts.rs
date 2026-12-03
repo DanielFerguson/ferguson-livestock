@@ -4,19 +4,13 @@ use async_trait::async_trait;
 use laravel::db::Json;
 use laravel::http::client;
 use laravel::model::create;
-use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel::{queue, workflow};
 
-use app::actions::broadcasts::{
-    SaveBroadcast, SaveBroadcastInput, ScheduleBroadcast, SendBroadcastNow, SendBroadcastTest, StartBroadcast,
-    UnscheduleBroadcast,
-};
-use app::actions::conversations::{OrderConfirmationTexts, SendReply};
+use app::actions::broadcasts::{self, SaveBroadcastInput};
+use app::actions::{conversations, order_texts};
 use app::jobs::send_broadcast_messages::SendBroadcastMessages;
-use app::jobs::send_order_confirmation_text::SendOrderConfirmationText;
-use app::jobs::send_sign_up_confirmation::SendSignUpConfirmation;
-use app::jobs::start_broadcast_when_due::StartBroadcastWhenDue;
 use app::models::{
     BroadcastAudience, BroadcastStatus, ConversationFilter, DeliveryMethod, Drop, Order, OrderStatus, Product,
     SmsBroadcast, SmsDirection, SmsMessage, SmsStatus, Subscriber,
@@ -33,9 +27,12 @@ use app::sms::subscriber_stats::SubscriberStats;
 use app::sms::text::SmsText;
 use app::sms::twilio_errors::TwilioErrors;
 use app::support::errors::{DomainError, TWILIO_RECIPIENT_OPTED_OUT};
+use app::workflows::{
+    OrderConfirmationTextWorkflow, ScheduledBroadcastWorkflow, SendNow, SignUpConfirmationWorkflow, send_now_token,
+};
 
 fn configured_app() -> Application {
-    app::testing::configure_slice()
+    app::testing::configure()
         .with_envs([
             ("APP_URL", "https://fergusonlivestock.com.au"),
             ("SHOP_URL", "https://fergusonlivestock.com.au"),
@@ -50,7 +47,7 @@ fn configured_app() -> Application {
 }
 
 fn single_confirmation_limit_app() -> Application {
-    app::testing::configure_slice()
+    app::testing::configure()
         .with_envs([
             ("APP_URL", "https://fergusonlivestock.com.au"),
             ("SHOP_URL", "https://fergusonlivestock.com.au"),
@@ -268,10 +265,10 @@ async fn order_confirmation_text_composes_and_handles_names_and_nights(_app: App
 }
 
 #[laravel::test(app = configured_app)]
-async fn order_confirmation_texts_action_and_job_respect_quiet_hours_and_rewrites(
+async fn order_confirmation_texts_action_and_workflow_respect_quiet_hours_and_rewrites(
     app: Application,
 ) -> laravel::Result<()> {
-    let queue = queue::fake();
+    let workflows = workflow::fake();
     let sms = Arc::new(FakeSmsGateway::new());
     app.swap_as(Arc::clone(&sms) as Arc<dyn SmsGateway>);
 
@@ -290,7 +287,7 @@ async fn order_confirmation_texts_action_and_job_respect_quiet_hours_and_rewrite
         .phone(Some("0412 345 678".to_owned()))
         .await?;
 
-    let message = OrderConfirmationTexts::for_paid_order(&order)
+    let message = order_texts::for_paid_order(&order)
         .await?
         .expect("queued confirmation text");
     assert_eq!(message.status, SmsStatus::Queued);
@@ -298,9 +295,7 @@ async fn order_confirmation_texts_action_and_job_respect_quiet_hours_and_rewrite
     assert_eq!(message.to, "+61412345678");
     assert!(message.body.contains("Saturday"));
 
-    queue.assert_pushed_where::<SendOrderConfirmationText>(|job| {
-        job.message_id == message.id && !job.even_in_quiet_hours
-    });
+    workflows.assert_started_where::<OrderConfirmationTextWorkflow>(|wf| wf.message_id == message.id);
 
     // Rewrite waiting text when customer changes delivery night
     order.refresh().await?;
@@ -308,7 +303,7 @@ async fn order_confirmation_texts_action_and_job_respect_quiet_hours_and_rewrite
         delivery_day: Some("2026-11-15".parse::<laravel::time::civil::Date>()?),
     })
     .await?;
-    OrderConfirmationTexts::rewrite_waiting(&order).await?;
+    order_texts::rewrite_waiting(&order).await?;
     let rewritten = SmsMessage::find_or_fail(message.id).await?;
     assert!(rewritten.body.contains("Sunday"));
 
@@ -320,40 +315,72 @@ async fn order_confirmation_texts_action_and_job_respect_quiet_hours_and_rewrite
         .customer_name(Some("Jess".to_owned()))
         .phone(Some("0499888777".to_owned()))
         .await?;
-    let preview = OrderConfirmationTexts::preview(&drop).await?;
+    let preview = order_texts::preview(&drop).await?;
     assert_eq!(preview.waiting.len(), 1);
     assert_eq!(preview.texts.len(), 1);
     assert_eq!(preview.texts[0].order_ids, vec![other.id]);
 
-    // Quiet hours: 9pm Melbourne -> released unless even_in_quiet_hours = true
+    std::mem::drop(workflows);
+
+    // Quiet hours: 9pm Melbourne -> waits for 8am (or SendNow)
     app.travel_to("2027-03-10T21:00:00+11:00".parse::<Timestamp>()?);
-    app.job(SendOrderConfirmationText {
-        message_id: message.id,
-        even_in_quiet_hours: false,
-    })
-    .await
-    .assert_released();
+    let morning = QuietHours::next_sending_time(laravel::now().timestamp())?;
+    let token = send_now_token(message.id);
+    let run = app
+        .workflow(OrderConfirmationTextWorkflow {
+            message_id: message.id,
+            send_at: Some(morning),
+        })
+        .claim(&token)
+        .await;
+    run.assert_waiting_for(&token);
     assert!(sms.sent().is_empty());
 
-    // Daytime: sends once
+    // Daytime: advancing after 8am sends once
     app.travel_to("2027-03-11T10:00:00+11:00".parse::<Timestamp>()?);
-    app.job(SendOrderConfirmationText {
-        message_id: message.id,
-        even_in_quiet_hours: false,
-    })
-    .await
-    .assert_succeeded();
+    run.advance().await.assert_completed().assert_step_ran("send sms");
     assert_eq!(sms.sent().len(), 1);
     assert_eq!(SmsMessage::find_or_fail(message.id).await?.status, SmsStatus::Sent);
 
     // Second run is idempotent
-    app.job(SendOrderConfirmationText {
+    app.workflow(OrderConfirmationTextWorkflow {
         message_id: message.id,
-        even_in_quiet_hours: false,
+        send_at: None,
     })
     .await
-    .assert_succeeded();
+    .assert_completed();
     assert_eq!(sms.sent().len(), 1);
+
+    // Early wake-up during quiet hours via SendNow token sends immediately
+    app.travel_to("2027-03-11T21:00:00+11:00".parse::<Timestamp>()?);
+    let other_workflows = workflow::fake();
+    let other_msg = order_texts::for_paid_order(&other)
+        .await?
+        .expect("queued second confirmation text");
+    other_workflows.assert_started_where::<OrderConfirmationTextWorkflow>(|wf| {
+        wf.message_id == other_msg.id && wf.send_at.is_some()
+    });
+    std::mem::drop(other_workflows);
+
+    let next_morning = QuietHours::next_sending_time(laravel::now().timestamp())?;
+    let other_token = send_now_token(other_msg.id);
+    let waiting_run = app
+        .workflow(OrderConfirmationTextWorkflow {
+            message_id: other_msg.id,
+            send_at: Some(next_morning),
+        })
+        .claim(&other_token)
+        .await;
+    waiting_run.assert_waiting_for(&other_token);
+    assert_eq!(sms.sent().len(), 1);
+
+    waiting_run
+        .resume(&other_token, SendNow)
+        .await
+        .assert_completed()
+        .assert_step_ran("send sms");
+    assert_eq!(sms.sent().len(), 2);
+    assert_eq!(SmsMessage::find_or_fail(other_msg.id).await?.status, SmsStatus::Sent);
 
     Ok(())
 }
@@ -368,8 +395,8 @@ async fn broadcast_lifecycle_and_chunked_sending_work_end_to_end(app: Applicatio
     let creswick = Subscriber::factory().create().postcode(Some("3363".to_owned())).await?;
     let opted_out = Subscriber::factory().unsubscribed().create().await?;
 
-    // SaveBroadcast creates draft and validates constraints
-    let broadcast = SaveBroadcast::run(
+    // broadcasts::save creates draft and validates constraints
+    let broadcast = broadcasts::save(
         None,
         SaveBroadcastInput {
             body: Some("  The next drop opens Saturday.  ".to_owned()),
@@ -381,29 +408,31 @@ async fn broadcast_lifecycle_and_chunked_sending_work_end_to_end(app: Applicatio
     .await?;
     assert_eq!(broadcast.status(), BroadcastStatus::Draft);
 
-    // SendBroadcastTest sends to SHOP_ADMIN_PHONE without recording DB rows
-    let test_to = SendBroadcastTest::run(&*sms, &broadcast).await?;
+    // broadcasts::send_test sends to SHOP_ADMIN_PHONE without recording DB rows
+    let test_to = broadcasts::send_test(&*sms, &broadcast).await?;
     assert_eq!(test_to, "+61412000999");
     assert_eq!(sms.sent().len(), 1);
     assert_eq!(SmsMessage::query().count().await?, 0);
 
-    // ScheduleBroadcast blocks quiet hours unless acknowledged
+    // broadcasts::schedule blocks quiet hours unless acknowledged
     let tonight: Timestamp = "2026-11-02T22:00:00+11:00".parse()?;
-    assert!(ScheduleBroadcast::run(broadcast.clone(), tonight, false).await.is_err());
+    assert!(broadcasts::schedule(broadcast.clone(), tonight, false).await.is_err());
 
-    let queue = queue::fake();
+    let workflows = workflow::fake();
     let soon: Timestamp = "2026-11-02T12:30:00+11:00".parse()?;
-    let scheduled = ScheduleBroadcast::run(broadcast, soon, false).await?;
+    let scheduled = broadcasts::schedule(broadcast, soon, false).await?;
     assert_eq!(scheduled.status(), BroadcastStatus::Scheduled);
-    queue.assert_pushed_where::<StartBroadcastWhenDue>(|job| job.broadcast_id == scheduled.id);
+    workflows.assert_started_where::<ScheduledBroadcastWorkflow>(|wf| {
+        wf.broadcast_id == scheduled.id && wf.scheduled_for == soon
+    });
 
-    let unscheduled = UnscheduleBroadcast::run(scheduled).await?;
+    let unscheduled = broadcasts::unschedule(scheduled).await?;
     assert_eq!(unscheduled.status(), BroadcastStatus::Draft);
-    drop(queue);
+    drop(workflows);
 
-    // SendBroadcastNow queues messages & sends via SendBroadcastMessages
+    // broadcasts::send_now queues messages & sends via SendBroadcastMessages
     let mut to_send = unscheduled;
-    let queued_count = SendBroadcastNow::run(&mut to_send, false).await?;
+    let queued_count = broadcasts::send_now(&mut to_send, false).await?;
     assert_eq!(queued_count, 2);
     to_send.refresh().await?;
     assert_eq!(to_send.status(), BroadcastStatus::Sent);
@@ -417,14 +446,14 @@ async fn broadcast_lifecycle_and_chunked_sending_work_end_to_end(app: Applicatio
             .await?
     );
 
-    // Second StartBroadcast is a no-op returning None
-    assert_eq!(StartBroadcast::run(&mut to_send).await?, None);
+    // Second broadcasts::start is a no-op returning None
+    assert_eq!(broadcasts::start(&mut to_send).await?, None);
     assert_eq!(sms.sent().len(), 3);
 
     // 21610 refusal opts out subscriber while continuing with other recipients
     let mut refusing = SmsBroadcast::factory().create().await?;
     sms.fail_next("Opted out", Some(TWILIO_RECIPIENT_OPTED_OUT));
-    let _ = SaveBroadcast::run(
+    let _ = broadcasts::save(
         Some(refusing.clone()),
         SaveBroadcastInput {
             subscriber_ids: Some(vec![ballarat.id, creswick.id]),
@@ -434,7 +463,7 @@ async fn broadcast_lifecycle_and_chunked_sending_work_end_to_end(app: Applicatio
     )
     .await?;
     refusing.refresh().await?;
-    StartBroadcast::run(&mut refusing).await?;
+    broadcasts::start(&mut refusing).await?;
     assert!(!Subscriber::find_or_fail(ballarat.id).await?.is_subscribed());
     assert!(Subscriber::find_or_fail(creswick.id).await?.is_subscribed());
 
@@ -469,7 +498,7 @@ async fn send_broadcast_messages_hands_over_after_45_seconds(app: Application) -
 
     Subscriber::factory().count(3).create().await?;
     let mut broadcast = SmsBroadcast::factory().create().await?;
-    StartBroadcast::run(&mut broadcast).await?;
+    broadcasts::start(&mut broadcast).await?;
 
     app.job(SendBroadcastMessages {
         broadcast_id: broadcast.id,
@@ -491,6 +520,7 @@ async fn send_scheduled_command_starts_due_and_times_upcoming(app: Application) 
     let sms = Arc::new(FakeSmsGateway::new());
     app.swap_as(Arc::clone(&sms) as Arc<dyn SmsGateway>);
     let queue = queue::fake();
+    let workflows = workflow::fake();
 
     Subscriber::factory().create().await?;
     let mut due = SmsBroadcast::factory()
@@ -516,8 +546,63 @@ async fn send_scheduled_command_starts_due_and_times_upcoming(app: Application) 
     assert!(later.started_at.is_none());
 
     queue.assert_pushed_where::<SendBroadcastMessages>(|job| job.broadcast_id == due.id);
-    queue.assert_pushed_where::<StartBroadcastWhenDue>(|job| job.broadcast_id == upcoming.id);
-    queue.assert_not_pushed_where::<StartBroadcastWhenDue>(|job| job.broadcast_id == later.id);
+    workflows.assert_started_times::<ScheduledBroadcastWorkflow>(1);
+    workflows.assert_started_where::<ScheduledBroadcastWorkflow>(|wf| wf.broadcast_id == upcoming.id);
+
+    Ok(())
+}
+
+#[laravel::test(app = configured_app)]
+async fn scheduled_broadcast_workflow_sleeps_until_due_and_skips_when_unscheduled(
+    app: Application,
+) -> laravel::Result<()> {
+    app.travel_to("2026-11-02T12:00:00+11:00".parse::<Timestamp>()?);
+    let sms = Arc::new(FakeSmsGateway::new());
+    app.swap_as(Arc::clone(&sms) as Arc<dyn SmsGateway>);
+    let queue = queue::fake();
+
+    Subscriber::factory().create().await?;
+    let scheduled_for = laravel::now().plus(30.minutes()).timestamp();
+    let mut due_broadcast = SmsBroadcast::factory().scheduled(scheduled_for).create().await?;
+    let mut cancelled_broadcast = SmsBroadcast::factory().scheduled(scheduled_for).create().await?;
+
+    let due_run = app
+        .workflow(ScheduledBroadcastWorkflow {
+            broadcast_id: due_broadcast.id,
+            scheduled_for,
+        })
+        .await;
+    due_run.assert_sleeping();
+
+    let cancelled_run = app
+        .workflow(ScheduledBroadcastWorkflow {
+            broadcast_id: cancelled_broadcast.id,
+            scheduled_for,
+        })
+        .await;
+    cancelled_run.assert_sleeping();
+
+    cancelled_broadcast = broadcasts::unschedule(cancelled_broadcast).await?;
+    assert_eq!(cancelled_broadcast.status(), BroadcastStatus::Draft);
+
+    app.travel(31.minutes());
+    due_run
+        .advance()
+        .await
+        .assert_completed()
+        .assert_step_ran("start broadcast");
+    cancelled_run
+        .advance()
+        .await
+        .assert_completed()
+        .assert_step_ran("start broadcast");
+
+    due_broadcast.refresh().await?;
+    cancelled_broadcast.refresh().await?;
+    assert!(due_broadcast.started_at.is_some());
+    assert!(cancelled_broadcast.started_at.is_none());
+    queue.assert_pushed_times::<SendBroadcastMessages>(1);
+    queue.assert_pushed_where::<SendBroadcastMessages>(|job| job.broadcast_id == due_broadcast.id);
 
     Ok(())
 }
@@ -525,39 +610,41 @@ async fn send_scheduled_command_starts_due_and_times_upcoming(app: Application) 
 #[laravel::test(app = single_confirmation_limit_app)]
 async fn sign_up_confirmation_enforces_daily_limit_and_quiet_hours(app: Application) -> laravel::Result<()> {
     app.travel_to("2026-11-02T10:00:00+11:00".parse::<Timestamp>()?);
-    let queue = queue::fake();
+    let workflows = workflow::fake();
     let sms = Arc::new(FakeSmsGateway::new());
     app.swap_as(Arc::clone(&sms) as Arc<dyn SmsGateway>);
 
     let first = Subscriber::factory().create().await?;
     let second = Subscriber::factory().create().await?;
 
-    assert!(SendSignUpConfirmation::queue_for(&first, true).await?);
-    assert!(!SendSignUpConfirmation::queue_for(&second, true).await?); // daily limit 1 reached
-    assert!(SendSignUpConfirmation::queue_if_needed(&second).await?); // admin bypasses daily limit
-    assert!(!SendSignUpConfirmation::queue_if_needed(&second).await?); // duplicate prevented by DB unique index
+    assert!(SignUpConfirmationWorkflow::queue_for(&first, true).await?);
+    assert!(!SignUpConfirmationWorkflow::queue_for(&second, true).await?); // daily limit 1 reached
+    assert!(SignUpConfirmationWorkflow::queue_if_needed(&second).await?); // admin bypasses daily limit
+    assert!(!SignUpConfirmationWorkflow::queue_if_needed(&second).await?); // duplicate prevented by DB unique index
+    workflows.assert_started_times::<SignUpConfirmationWorkflow>(2);
+    drop(workflows);
 
-    // Quiet hours releases until morning
+    // Quiet hours sleeps until morning
     app.travel_to("2026-11-02T22:00:00+11:00".parse::<Timestamp>()?);
-    app.job(SendSignUpConfirmation {
-        subscriber_id: first.id,
-    })
-    .await
-    .assert_released_after(15.minutes());
+    let morning = QuietHours::next_sending_time(laravel::now().timestamp())?;
+    let run = app
+        .workflow(SignUpConfirmationWorkflow {
+            subscriber_id: first.id,
+            send_at: Some(morning),
+        })
+        .await;
+    run.assert_sleeping();
     assert!(sms.sent().is_empty());
 
     // Morning sends once & daily limit resets next day
     app.travel_to("2026-11-03T10:01:00+11:00".parse::<Timestamp>()?);
-    app.job(SendSignUpConfirmation {
-        subscriber_id: first.id,
-    })
-    .await
-    .assert_succeeded();
+    run.advance().await.assert_completed().assert_step_ran("send sms");
     assert_eq!(sms.sent().len(), 1);
 
+    let workflows_next_day = workflow::fake();
     let third = Subscriber::factory().create().await?;
-    assert!(SendSignUpConfirmation::queue_for(&third, true).await?);
-    drop(queue);
+    assert!(SignUpConfirmationWorkflow::queue_for(&third, true).await?);
+    workflows_next_day.assert_started_where::<SignUpConfirmationWorkflow>(|wf| wf.subscriber_id == third.id);
 
     Ok(())
 }
@@ -576,7 +663,7 @@ async fn conversations_send_reply_list_and_subscriber_stats_work(app: Applicatio
     let never_texted = Subscriber::factory().create().phone("+61499111222").await?;
 
     // Cannot reply if they never texted in
-    let err = SendReply::run(&*sms, &never_texted.phone, "Hi")
+    let err = conversations::send_reply(&*sms, &never_texted.phone, "Hi")
         .await
         .expect_err("cannot reply");
     assert!(err.downcast_ref::<DomainError>().is_some());
@@ -606,7 +693,7 @@ async fn conversations_send_reply_list_and_subscriber_stats_work(app: Applicatio
     ConversationList::mark_read(&sub.phone).await?;
     assert_eq!(ConversationList::attention_count().await?, 0);
 
-    let reply = SendReply::run(&*sms, &sub.phone, "  Yes, 9am sharp.  ").await?;
+    let reply = conversations::send_reply(&*sms, &sub.phone, "  Yes, 9am sharp.  ").await?;
     assert_eq!(reply.status, SmsStatus::Sent);
     assert_eq!(reply.body, "Yes, 9am sharp.");
 

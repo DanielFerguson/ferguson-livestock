@@ -225,11 +225,11 @@ pub async fn clear_marketing_cache() -> laravel::Result<()> {
     Ok(())
 }
 
-fn format_iso8601_zulu(ts: Timestamp) -> String {
+pub fn format_iso8601_zulu(ts: Timestamp) -> String {
     ts.format("%Y-%m-%dT%H:%M:%SZ")
 }
 
-fn format_iso8601_zulu_ms(ts: Timestamp) -> String {
+pub fn format_iso8601_zulu_ms(ts: Timestamp) -> String {
     let ms = ts.subsec_nanosecond().rem_euclid(1_000_000_000) / 1_000_000;
     format!("{}.{:03}Z", ts.format("%Y-%m-%dT%H:%M:%S"), ms)
 }

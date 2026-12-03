@@ -82,7 +82,7 @@ function appEnv(): NodeJS.ProcessEnv {
     };
 }
 
-export function runArtisan(args: string[]): string {
+export function runLaravel(args: string[]): string {
     const bin = resolveBinary();
     if (bin) {
         return execFileSync(bin, args, { env: appEnv(), encoding: 'utf8' });
@@ -151,7 +151,7 @@ export function resetDatabase(): void {
 }
 
 export function seedProducts(): void {
-    runArtisan(['db:seed', 'products', '--force']);
+    runLaravel(['db:seed', 'products', '--force']);
 }
 
 export interface StockedDropOptions {
@@ -321,10 +321,10 @@ export function createAnnouncedDrop(
 }
 
 export function enrollAdminWithRecoveryCodes(email = ADMIN_EMAIL, password = ADMIN_PASSWORD): string[] {
-    const out = runArtisan([
+    const out = runLaravel([
         'admin:enroll',
         `--email=${email}`,
-        '--name=Daniel Ferguson',
+        '--name=Dan Ferguson',
         `--password=${password}`,
         '--recovery-codes',
     ]);

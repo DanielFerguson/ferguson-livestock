@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::config::shop::{self, ShopConfig};
 use crate::models::{BoxDetails, Drop, DropItem, Product, ProductType};
 use crate::support::money;
+use crate::support::spreadsheet::SpreadsheetCell;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CatalogueBox {
@@ -143,26 +144,26 @@ pub fn faqs_for(catalogue: &Catalogue) -> Vec<FaqItem> {
         FaqItem {
             question: "Where do you deliver?".to_owned(),
             answer: format!(
-                "We personally deliver across the {}. Delivery is {} per order. {} is also available {}, {}, {}.",
-                shop::DELIVERY_AREA_NAME,
+                "We personally deliver on {} evening (after 4pm) within about 60km of Ballarat town centre, including Ballarat and surrounding towns like Smythesdale, Buninyong, Creswick, Clunes, Beaufort, Linton and Miners Rest. Delivery is {} per order. {} is also available in {}, {}, {}.",
+                shop::PICKUP_DAYS,
                 delivery_fee_text,
                 shop::PICKUP_LABEL,
-                shop::LOCATION_PROXIMITY,
+                shop::LOCATION_LOCALITY,
                 shop::PICKUP_DAYS,
                 shop::PICKUP_HOURS,
             ),
         },
         FaqItem {
             question: "How is the beef raised?".to_owned(),
-            answer: "Our Murray Grey cattle are pasture-raised on our Snake Valley farm. If you would like to know more about how we raise them, ask us—we’re always happy to talk about our cattle.".to_owned(),
+            answer: "Most of our Murray Grey cattle are born, raised and finished on our farm in Snake Valley. They’re raised on grass and pasture hay, and finished on hay and grain using Reid Stockfeeds’ Beef ’Em Up (sometimes with a little molasses). All of our cattle are hormone- and HGP-free.".to_owned(),
         },
         FaqItem {
             question: "How is the beef processed and packed?".to_owned(),
-            answer: "The cattle are processed at a licensed facility in Colac, where the cuts are prepared and vacuum-sealed fresh. Your beef is never frozen before collection or personal delivery.".to_owned(),
+            answer: "We use MeatCrew in Colac, where carcases are hung and aged for 7 to 10 days before cutting. Every cut is individually vacuum-sealed, labelled and date-stamped fresh, never frozen before pickup or delivery. Check the use-by date on each pack: sealed steaks and roasts generally keep in the fridge for 7 to 14 days, mince and sausages are best cooked or frozen within 3 to 5 days, and anything you freeze straight away keeps for months.".to_owned(),
         },
         FaqItem {
             question: "What happens when a drop sells out?".to_owned(),
-            answer: "Join the wait list and we will text you when the next beef-box drop opens. If individual cuts remain after the boxes sell out, they stay available on the order page while stock lasts.".to_owned(),
+            answer: "We run small drops every few months when cattle are ready. Join the wait list and we’ll text you when the next drop opens. If boxes sell out while individual cuts remain, the order page stays open for those cuts until everything is gone.".to_owned(),
         },
     ]
 }
@@ -216,12 +217,7 @@ impl PublicPages {
 }
 
 pub fn spreadsheet_cell_safe(value: Option<&str>) -> Option<String> {
-    let value = value?;
-    if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        Some(format!("'{value}"))
-    } else {
-        Some(value.to_owned())
-    }
+    SpreadsheetCell::safe(value)
 }
 
 pub fn escape_markdown_text(text: Option<&str>) -> String {

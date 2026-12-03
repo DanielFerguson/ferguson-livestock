@@ -13,7 +13,9 @@ fn mcp_app() -> Application {
     app::testing::configure_slice()
         .with_envs([("SHOP_ADMIN_EMAIL", "admin@fergusonlivestock.com.au")])
         .with_routing(|routing, _| {
-            routing.routes(app::http::handlers::mcp::routes);
+            routing
+                .web(app::http::handlers::admin::routes)
+                .routes(app::http::handlers::mcp::routes);
         })
         .create()
 }
@@ -25,7 +27,9 @@ fn disabled_mcp_app() -> Application {
             ("MCP_ENABLED", "false"),
         ])
         .with_routing(|routing, _| {
-            routing.routes(app::http::handlers::mcp::routes);
+            routing
+                .web(app::http::handlers::admin::routes)
+                .routes(app::http::handlers::mcp::routes);
         })
         .create()
 }
@@ -37,7 +41,9 @@ fn rate_limited_mcp_app() -> Application {
             ("MCP_RATE_LIMIT", "2"),
         ])
         .with_routing(|routing, _| {
-            routing.routes(app::http::handlers::mcp::routes);
+            routing
+                .web(app::http::handlers::admin::routes)
+                .routes(app::http::handlers::mcp::routes);
         })
         .create()
 }

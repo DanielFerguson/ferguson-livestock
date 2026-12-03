@@ -3,8 +3,6 @@ use laravel::model::{BelongsTo, Draft, Faker, HasMany, HasOne, Hooks, IntoCreate
 use laravel::prelude::*;
 use laravel::str::Ulid;
 use laravel::time::{Timestamp, ToSpan, civil::Date};
-use rand::Rng;
-use rand::distr::Alphanumeric;
 use serde::{Deserialize, Serialize};
 
 use crate::config::shop::{self, ShopConfig};
@@ -172,11 +170,7 @@ impl Order {
     }
 
     pub fn generate_access_token() -> String {
-        rand::rng()
-            .sample_iter(&Alphanumeric)
-            .take(Self::ACCESS_TOKEN_LENGTH)
-            .map(char::from)
-            .collect()
+        laravel::str::random(Self::ACCESS_TOKEN_LENGTH)
     }
 
     pub fn is_valid_access_token(token: &str) -> bool {

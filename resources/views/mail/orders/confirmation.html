@@ -19,15 +19,15 @@
     {% if not is_refunded_in_full %}
         {% if delivery_method == "delivery" %}
             <p>
-                <strong>Delivery</strong> on {{ delivery_night }}, to:<br>
+                <strong>Delivery</strong> on {{ delivery_night }} after 4pm, to:<br>
                 {{ address_line1 }}{% if address_line2 %}, {{ address_line2 }}{% endif %}<br>
                 {{ address_city }} {{ address_postal_code }}
             </p>
             {% if status != "fulfilled" %}
-                <p>We’ll be in touch to confirm a time. Everything arrives vacuum-sealed in insulated packaging: pop it straight in the freezer or fridge.</p>
+                <p>We’ll text you closer to the time. Everything arrives individually vacuum-sealed and labelled in insulated packaging: pop it straight in the fridge or freezer.</p>
             {% endif %}
         {% else %}
-            <p><strong>Farm pickup</strong> from {{ locality }}, {{ pickup_times }}. Come up the driveway and park anywhere near the house, and one of us will be out to meet you.</p>
+            <p><strong>Farm pickup</strong> from {{ street }}, {{ locality }}, {{ pickup_times }} (<a href="{{ farm_map_url }}">open in Google Maps</a>). Come up the driveway and park anywhere near the house, and one of us will be out to meet you.</p>
         {% endif %}
     {% endif %}
 
@@ -35,5 +35,5 @@
 
     <p>Questions? Reply to this email or call {{ shop_phone }}.</p>
 
-    <p>With gratitude,<br>Daniel &amp; Tahlia, {{ shop_name }}</p>
+    <p>Thanks,<br>Dan &amp; Tahlia, {{ shop_name }}</p>
 {% endblock %}

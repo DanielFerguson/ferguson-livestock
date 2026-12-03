@@ -2,8 +2,6 @@ use laravel::db::{self, Condition, Json};
 use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model, update};
 use laravel::prelude::*;
 use laravel::time::{Timestamp, ToSpan, civil::Date};
-use rand::Rng;
-use rand::distr::Alphanumeric;
 use serde::{Deserialize, Serialize};
 
 use crate::config::shop;
@@ -262,11 +260,7 @@ impl Drop {
     }
 
     pub async fn start_early_access(&mut self) -> laravel::Result<String> {
-        let token: String = rand::rng()
-            .sample_iter(&Alphanumeric)
-            .take(40)
-            .map(char::from)
-            .collect();
+        let token = laravel::str::random(40);
 
         update!(self {
             early_access_token: Some(token.clone())
@@ -410,11 +404,7 @@ impl DropFactory {
     }
 
     pub fn with_early_access(self) -> Self {
-        let token: String = rand::rng()
-            .sample_iter(&Alphanumeric)
-            .take(40)
-            .map(char::from)
-            .collect();
+        let token = laravel::str::random(40);
 
         self.state(move |drop, _| drop.early_access_token(Some(token.clone())))
     }

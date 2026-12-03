@@ -28,7 +28,7 @@
             {% elif order.is_processing %}
                 <p>Your bank payment usually takes a few business days to clear. We’re holding your order in the meantime and will email you once it’s through.</p>
             {% else %}
-                <p>Thank you for supporting our small family farm! Your order is paid and we’re getting everything ready for you.{% if order.email %} A confirmation is on its way to {{ order.email }}.{% endif %}</p>
+                <p>Your order is paid and we’re getting everything ready for you. Thanks for buying straight from our farm.{% if order.email %} A confirmation is on its way to {{ order.email }}.{% endif %}</p>
             {% endif %}
 
             <div class="border-y border-gray-100 py-6 text-base">
@@ -50,9 +50,9 @@
             </div>
 
             {% if order.is_delivery %}
-                <p>Your beef is cut and vacuum-sealed fresh at a licensed facility in Colac, and we’ll deliver it on {{ order.delivery_night }}. We’ll be in touch to confirm a time. Everything arrives in insulated packaging, ready to go straight in the freezer or fridge.</p>
+                <p>Your beef is hung for 7 to 10 days, then cut, labelled and vacuum-sealed fresh by MeatCrew in Colac. We’ll deliver it after 4pm on {{ order.delivery_night }} and text you closer to the time. Everything arrives in insulated packaging, ready to go straight in the fridge or freezer.</p>
             {% else %}
-                <p>Your beef is cut and vacuum-sealed fresh at a licensed facility in Colac, ready for you to collect from our farm in {{ shop.location.locality }}, {{ order.pickup_times }}.</p>
+                <p>Your beef is hung for 7 to 10 days, then cut, labelled and vacuum-sealed fresh by MeatCrew in Colac, ready for you to collect from our farm in {{ shop.location.locality }}, {{ order.pickup_times }}. We’ve included our street address and a map link in your confirmation email.</p>
             {% endif %}
 
             <p>If you have any questions in the meantime, reply to your confirmation email or call us on <a class="underline" href="tel:{{ shop.phone.international }}">{{ shop.phone.display }}</a>.</p>

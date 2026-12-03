@@ -6,15 +6,17 @@ use crate::models::User;
 
 #[seeder]
 pub async fn admin_user() -> laravel::Result<()> {
-    let email = laravel::config()
-        .section::<ShopConfig>()
+    let config = laravel::config();
+    let shop = config.section::<ShopConfig>();
+    let email = shop
         .admin_email
         .clone()
         .filter(|e| !e.trim().is_empty())
         .ok_or_else(|| laravel::Error::msg("Set SHOP_ADMIN_EMAIL before seeding the admin user."))?;
 
-    let password = std::env::var("SHOP_ADMIN_PASSWORD")
-        .ok()
+    let password = shop
+        .admin_password
+        .clone()
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| {
             if laravel::config().app.env.is_local() {

@@ -7,8 +7,7 @@ use laravel::time::{ToSpan, civil::Date};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-use crate::checkout::order_payments::OrderPayments;
-use crate::checkout::settle::SettleClosedCheckout;
+use crate::checkout::{order_payments, settle};
 use crate::config::shop::ShopConfig;
 use crate::jobs::send_meta_event::SendMetaEvent;
 use crate::models::{DeliveryMethod, Drop, DropItem, Order, OrderItem, OrderStatus, ProductType};
@@ -18,7 +17,7 @@ use crate::support::ad_campaign::AdCampaign;
 use crate::support::errors::DomainError;
 use crate::support::meta::{MetaConversions, MetaEvents, MetaVisitor};
 use crate::support::turnstile::Turnstile;
-use crate::workflows::checkout::CheckoutSettlementWorkflow;
+use crate::workflows::CheckoutSettlementWorkflow;
 
 const PAYMENT_PAGE_MINUTES: i64 = 31;
 const SETTING_UP_SECONDS: i64 = 120;
@@ -42,111 +41,102 @@ pub struct CheckoutRequest {
     pub either_night: bool,
 }
 
-pub struct StartCheckout;
+pub async fn run(request: CheckoutRequest) -> laravel::Result<String> {
+    let fingerprint = sha256_hex(&request.session_id);
 
-impl StartCheckout {
-    pub async fn run(request: CheckoutRequest) -> laravel::Result<String> {
-        let fingerprint = sha256_hex(&request.session_id);
+    limit_tries(&fingerprint, &request.ip).await?;
 
-        limit_tries(&fingerprint, &request.ip).await?;
-
-        if !Turnstile::passes(Some(&request.bot_check_token), Some(&request.ip)).await {
-            return Err(DomainError::FailedBotCheck.into());
-        }
-
-        let drop = Drop::query()
-            .filter(Drop::id.eq(request.drop_id))
-            .with(Drop::items.with(DropItem::product))
-            .first_or_fail()
-            .await?;
-
-        let early_access = has_early_access(&drop, request.early_access_token.as_deref());
-        let quantities = validated(&drop, &request)?;
-
-        Box::pin(let_go_of_earlier_checkouts(&fingerprint)).await?;
-
-        let delivery_day = if request.delivery_method == DeliveryMethod::Delivery {
-            request.delivery_day
-        } else {
-            None
-        };
-
-        let hold_minutes = laravel::config().section::<ShopConfig>().hold_minutes;
-        let expires_at = laravel::now().timestamp().plus(hold_minutes.minutes());
-
-        let context = ReserveContext {
-            session_fingerprint: fingerprint.clone(),
-            early_access,
-            meta_visitor: request.visitor.as_ref().map(MetaVisitor::to_data),
-            utm_source: request.campaign.as_ref().map(|c| c.source.clone()),
-            utm_medium: request.campaign.as_ref().and_then(|c| c.medium.clone()),
-            utm_campaign: request.campaign.as_ref().and_then(|c| c.campaign.clone()),
-        };
-
-        let mut order = match Box::pin(StockLedger::reserve(
-            &drop,
-            &quantities,
-            request.delivery_method,
-            delivery_day,
-            expires_at,
-            context,
-        ))
-        .await
-        {
-            Ok(order) => order,
-            Err(error)
-                if matches!(
-                    error.downcast_ref::<DomainError>(),
-                    Some(DomainError::InsufficientStock { .. } | DomainError::CheckoutBusy)
-                ) =>
-            {
-                give_back_try(&fingerprint, &request.ip).await?;
-                return Err(error);
-            }
-            Err(error) => return Err(error),
-        };
-
-        // Scheduled before calling Stripe so abandoned checkouts release stock even if the request fails.
-        CheckoutSettlementWorkflow {
-            order_id: order.id,
-            due_at: SettleClosedCheckout::due_at(&order),
-        }
-        .start()
-        .await?;
-
-        let gateway = laravel::resolve::<dyn PaymentGateway>().await?;
-        let payment_page = build_payment_page(&mut order).await?;
-
-        let session = match gateway.create_checkout_session(&payment_page).await {
-            Ok(session) => session,
-            Err(error)
-                if matches!(
-                    error.downcast_ref::<DomainError>(),
-                    Some(DomainError::PaymentProviderUnavailable(_))
-                ) =>
-            {
-                OrderPayments::mark_expired(&mut order).await?;
-                return Err(error);
-            }
-            Err(error) => return Err(error),
-        };
-
-        update!(order {
-            stripe_checkout_session_id: Some(session.id.clone()),
-        })
-        .await?;
-
-        if MetaConversions::is_enabled() {
-            let visitor = request.visitor.clone().unwrap_or_else(|| MetaVisitor {
-                ip: Some(request.ip.clone()),
-                ..MetaVisitor::default()
-            });
-            let event = MetaEvents::initiate_checkout(&order, &visitor).await?;
-            SendMetaEvent { event }.dispatch().await?;
-        }
-
-        Ok(session.url.unwrap_or_default())
+    if !Turnstile::passes(Some(&request.bot_check_token), Some(&request.ip)).await {
+        return Err(DomainError::FailedBotCheck.into());
     }
+
+    let drop = Drop::query()
+        .filter(Drop::id.eq(request.drop_id))
+        .with(Drop::items.with(DropItem::product))
+        .first_or_fail()
+        .await?;
+
+    let early_access = has_early_access(&drop, request.early_access_token.as_deref());
+    let quantities = validated(&drop, &request)?;
+
+    Box::pin(let_go_of_earlier_checkouts(&fingerprint)).await?;
+
+    let delivery_day = if request.delivery_method == DeliveryMethod::Delivery {
+        request.delivery_day
+    } else {
+        None
+    };
+
+    let hold_minutes = laravel::config().section::<ShopConfig>().hold_minutes;
+    let expires_at = laravel::now().timestamp().plus(hold_minutes.minutes());
+
+    let context = ReserveContext {
+        session_fingerprint: fingerprint.clone(),
+        early_access,
+        meta_visitor: request.visitor.as_ref().map(MetaVisitor::to_data),
+        utm_source: request.campaign.as_ref().map(|c| c.source.clone()),
+        utm_medium: request.campaign.as_ref().and_then(|c| c.medium.clone()),
+        utm_campaign: request.campaign.as_ref().and_then(|c| c.campaign.clone()),
+    };
+
+    let mut order = match Box::pin(StockLedger::reserve(
+        &drop,
+        &quantities,
+        request.delivery_method,
+        delivery_day,
+        expires_at,
+        context,
+    ))
+    .await
+    {
+        Ok(order) => order,
+        Err(error)
+            if matches!(
+                error.downcast_ref::<DomainError>(),
+                Some(DomainError::InsufficientStock { .. } | DomainError::CheckoutBusy)
+            ) =>
+        {
+            give_back_try(&fingerprint, &request.ip).await?;
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
+
+    // Scheduled before calling Stripe so abandoned checkouts release stock even if the request fails.
+    CheckoutSettlementWorkflow::start_for(order.id, settle::due_at(&order)).await?;
+
+    let gateway = laravel::resolve::<dyn PaymentGateway>().await?;
+    let payment_page = build_payment_page(&mut order).await?;
+
+    let session = match gateway.create_checkout_session(&payment_page).await {
+        Ok(session) => session,
+        Err(error)
+            if matches!(
+                error.downcast_ref::<DomainError>(),
+                Some(DomainError::PaymentProviderUnavailable(_))
+            ) =>
+        {
+            order_payments::mark_expired(&mut order).await?;
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
+
+    update!(order {
+        stripe_checkout_session_id: Some(session.id.clone()),
+    })
+    .await?;
+
+    if MetaConversions::is_enabled() {
+        let visitor = request.visitor.clone().unwrap_or_else(|| MetaVisitor {
+            ip: Some(request.ip.clone()),
+            ..MetaVisitor::default()
+        });
+        let event = MetaEvents::initiate_checkout(&order, &visitor).await?;
+        SendMetaEvent { event }.dispatch().await?;
+    }
+
+    Ok(session.url.unwrap_or_default())
 }
 
 fn sha256_hex(input: &str) -> String {
@@ -310,7 +300,7 @@ async fn let_go_of_earlier_checkouts(fingerprint: &str) -> laravel::Result<()> {
             if order.created_at > setting_up_cutoff {
                 continue;
             }
-            OrderPayments::mark_expired(&mut order).await?;
+            order_payments::mark_expired(&mut order).await?;
             continue;
         };
 
@@ -323,7 +313,7 @@ async fn let_go_of_earlier_checkouts(fingerprint: &str) -> laravel::Result<()> {
         };
 
         let session = gw.expire_checkout_session(&session_id).await?;
-        OrderPayments::apply(&mut order, &session).await?;
+        order_payments::apply(&mut order, &session).await?;
     }
 
     Ok(())

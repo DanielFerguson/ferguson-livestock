@@ -1,35 +1,17 @@
-use laravel::http::header::{HeaderName, HeaderValue};
-use laravel::http::{Middleware, Next, Request, Response};
+use laravel::http::{Next, Request, Response, middleware};
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PreventIndexing;
-
-impl Middleware for PreventIndexing {
-    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        let mut response = next.run(request).await;
-        response.headers_mut().insert(
-            HeaderName::from_static("x-robots-tag"),
-            HeaderValue::from_static("noindex, nofollow"),
-        );
-
-        Ok(response)
-    }
+#[middleware]
+pub async fn prevent_indexing(request: Request, next: Next) -> Response {
+    next.run(request).await.with_header("x-robots-tag", "noindex, nofollow")
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PreventIndexingOutsideProduction;
+#[middleware]
+pub async fn prevent_indexing_outside_production(request: Request, next: Next) -> Response {
+    let response = next.run(request).await;
 
-impl Middleware for PreventIndexingOutsideProduction {
-    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        let mut response = next.run(request).await;
-
-        if !laravel::config().app.env.is_production() {
-            response.headers_mut().insert(
-                HeaderName::from_static("x-robots-tag"),
-                HeaderValue::from_static("noindex, nofollow"),
-            );
-        }
-
-        Ok(response)
+    if laravel::config().app.env.is_production() {
+        response
+    } else {
+        response.with_header("x-robots-tag", "noindex, nofollow")
     }
 }

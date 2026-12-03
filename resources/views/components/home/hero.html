@@ -47,19 +47,21 @@
                     {% endif %}
                 </h2>
                 <div class="mb-6 text-gray-600" aria-live="polite">
-                    <p data-drop-show="live" {% if _state != "live" %}hidden{% endif %}>Orders are open now. Stock updates as people order.</p>
+                    <p data-drop-show="live" {% if _state != "live" %}hidden{% endif %}>Orders are open now. Stock updates live as people order.</p>
                     <p data-drop-show="sold_out" {% if _state != "sold_out" %}hidden{% endif %}>
-                        This drop’s boxes have sold out.
+                        This drop has sold out.
                         {% if _announced_label is not none %}
                             <span data-drop-announced>The next drop is {{ _announced_label }}.</span>
                         {% endif %}
-                        Join the wait list for the next one.
+                        Join the wait list and we’ll text you when the next one opens.
                     </p>
-                    <p data-drop-show="scheduled" {% if _state != "scheduled" %}hidden{% endif %}>The next drop opens in <span data-drop-countdown></span>.</p>
+                    <p data-drop-show="scheduled" {% if _state != "scheduled" %}hidden{% endif %}>
+                        The next drop opens {{ live_drop.opens_at_formatted|default("") }} (in <span data-drop-countdown class="tabular-nums"></span>). Join the wait list and we’ll text you when orders open.
+                    </p>
                     {% if _announced_label is not none %}
                         <p data-drop-show="announced" {% if not _show_announced %}hidden{% endif %}>The next drop is {{ _announced_label }}. Stock and prices are still to come, so join the wait list and we’ll text you when orders open.</p>
                     {% endif %}
-                    <p data-drop-show="closed none" {% if _state in ["live", "sold_out", "scheduled"] or _show_announced %}hidden{% endif %}>Check the current drop, or join the next one if boxes have sold out.</p>
+                    <p data-drop-show="closed none" {% if _state in ["live", "sold_out", "scheduled"] or _show_announced %}hidden{% endif %}>We’re between drops right now. We run small drops every few months, so join the wait list and we’ll text you when the next one opens.</p>
                 </div>
 
                 <div class="mb-6 divide-y divide-forest/10 border-y border-forest/10">
@@ -84,8 +86,21 @@
                 </div>
 
                 <div class="grid gap-3">
-                    {% call button(href=url("/order")) %}View current availability{% endcall %}
-                    {% call button(href="#about", variant="outline") %}Meet Daniel &amp; Tahlia{% endcall %}
+                    <div data-drop-show="live" {% if _state != "live" %}hidden{% endif %}>
+                        {% call button(href=url("/order"), attrs={"class": "w-full"}) %}Order now{% endcall %}
+                    </div>
+                    <div data-drop-show="scheduled" {% if _state != "scheduled" %}hidden{% endif %}>
+                        {% call button(href=url("/order"), attrs={"class": "w-full"}) %}Preview the next drop{% endcall %}
+                    </div>
+                    <div data-drop-show="sold_out announced closed none" {% if _state in ["live", "scheduled"] %}hidden{% endif %}>
+                        {% call button(href="#waitlist", attrs={"class": "w-full"}) %}Join the wait list{% endcall %}
+                    </div>
+                    <div data-drop-show="scheduled" {% if _state != "scheduled" %}hidden{% endif %}>
+                        {% call button(href="#waitlist", variant="outline", attrs={"class": "w-full"}) %}Join the wait list{% endcall %}
+                    </div>
+                    <div data-drop-show="live sold_out announced closed none" {% if _state == "scheduled" %}hidden{% endif %}>
+                        {% call button(href="#about", variant="outline", attrs={"class": "w-full"}) %}Meet Dan &amp; Tahlia{% endcall %}
+                    </div>
                 </div>
             </aside>
         </div>

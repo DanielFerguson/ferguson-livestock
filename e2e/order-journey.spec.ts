@@ -26,7 +26,7 @@ test('takes a pickup order from choosing a box to a confirmed order', async ({ p
     await page.getByRole('button', { name: 'Continue to payment' }).click();
 
     await page.waitForURL('**/order-confirmed**');
-    await expect(page.locator('body')).toContainText('Thank you for supporting our small family farm!');
+    await expect(page.locator('body')).toContainText('Thanks for buying straight from our farm.');
     await expect(page.locator('body')).toContainText('Order confirmed, Jane!');
     await expect(page.locator('body')).toContainText('Your beef box is being prepared');
     errors.assertNoErrors();
@@ -54,7 +54,7 @@ test('takes a delivery order with extras and a delivery day', async ({ page }) =
     await page.getByRole('button', { name: 'Continue to payment' }).click();
 
     await page.waitForURL('**/order-confirmed**');
-    await expect(page.locator('body')).toContainText('Thank you for supporting our small family farm!');
+    await expect(page.locator('body')).toContainText('Thanks for buying straight from our farm.');
     errors.assertNoErrors();
 
     const orders = queryAll<OrderRow>('SELECT status, total, via_early_access FROM orders');

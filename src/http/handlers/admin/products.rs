@@ -132,16 +132,13 @@ pub async fn store(Valid(input): Valid<SaveProductRequest>) -> laravel::Result<R
 
     inertia::flash("toast", format!("Created {}", saved.name))?;
 
-    Ok(Redirect::to(format!("/admin/products/{}/edit", saved.id)))
+    Ok(redirect!(edit, &saved))
 }
 
-pub async fn edit(Params(product_id): Params<i64>) -> laravel::Result<Page> {
-    let product = Product::query()
-        .filter(Product::id.eq(product_id))
-        .with(Product::bundle.with(crate::models::Bundle::component))
-        .first()
-        .await?
-        .or_abort(404)?;
+pub async fn edit(mut product: Product) -> laravel::Result<Page> {
+    product
+        .load(Product::bundle.with(crate::models::Bundle::component))
+        .await?;
 
     let components = component_options(Some(product.id)).await?;
 
@@ -175,11 +172,7 @@ pub async fn edit(Params(product_id): Params<i64>) -> laravel::Result<Page> {
     ))
 }
 
-pub async fn update(
-    Params(product_id): Params<i64>,
-    Valid(input): Valid<SaveProductRequest>,
-) -> laravel::Result<Redirect> {
-    let mut product = Product::find_or_fail(product_id).await?;
+pub async fn update(mut product: Product, Valid(input): Valid<SaveProductRequest>) -> laravel::Result<Redirect> {
     let save_input = build_save_input(&input, Some(&product)).await?;
 
     let saved = match save_product(Some(&mut product), save_input).await {
@@ -189,7 +182,7 @@ pub async fn update(
 
     inertia::flash("toast", format!("Saved {}", saved.name))?;
 
-    Ok(Redirect::to(format!("/admin/products/{}/edit", saved.id)))
+    Ok(redirect!(edit, &saved))
 }
 
 async fn build_save_input(input: &SaveProductRequest, existing: Option<&Product>) -> laravel::Result<SaveProductInput> {

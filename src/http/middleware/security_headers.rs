@@ -1,8 +1,4 @@
-use laravel::http::header::{HeaderName, HeaderValue};
-use laravel::http::{Middleware, Next, Request, Response};
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SecurityHeaders;
+use laravel::http::{Next, Request, Response, middleware};
 
 const HEADERS: [(&str, &str); 5] = [
     ("x-content-type-options", "nosniff"),
@@ -12,15 +8,7 @@ const HEADERS: [(&str, &str); 5] = [
     ("strict-transport-security", "max-age=63072000"),
 ];
 
-impl Middleware for SecurityHeaders {
-    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        let mut response = next.run(request).await;
-        let headers = response.headers_mut();
-
-        for (name, value) in HEADERS {
-            headers.insert(HeaderName::from_static(name), HeaderValue::from_static(value));
-        }
-
-        Ok(response)
-    }
+#[middleware]
+pub async fn security_headers(request: Request, next: Next) -> Response {
+    next.run(request).await.with_headers(HEADERS)
 }

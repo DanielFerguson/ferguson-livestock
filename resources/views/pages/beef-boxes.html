@@ -9,13 +9,13 @@
         <div class="mx-auto grid max-w-6xl items-center gap-12 px-6 lg:grid-cols-2">
             <div>
                 {% call section_heading(
-                    eyebrow="Small-batch Murray Grey beef",
+                    eyebrow="Farm-direct beef",
                     level=1,
                     size="page",
                     tone="dark",
-                    intro="A practical mix of steaks, roasts, slow-cook cuts, sausages and mince—professionally prepared, vacuum-sealed and ready for your freezer."
+                    intro="A practical mix of steaks, roasts, slow-cook cuts, sausages and mince, prepared fresh, vacuum-sealed and ready for your freezer."
                 ) %}
-                    A box for the way your household cooks.
+                    Murray Grey beef boxes.
                 {% endcall %}
                 <div class="mt-8 flex flex-wrap gap-3">
                     {% call button(href=url("/order"), variant="mint") %}View current availability{% endcall %}
@@ -37,7 +37,7 @@
     <section class="bg-cream py-16 lg:py-24">
         <div class="mx-auto max-w-6xl px-6">
             {% call section_heading(eyebrow="Choose your box", size="md", attrs={"class": "mb-10 max-w-2xl"}) %}
-                Straightforward sizes. Honest value.
+                5kg and 10kg boxes
             {% endcall %}
 
             <div class="grid gap-8 lg:grid-cols-2">
@@ -68,11 +68,68 @@
                             {% endfor %}
                         </ul>
                         <p class="mt-6 border-t border-forest/10 pt-5 text-sm text-gray-600">
-                            {{ box.freezer_guidance }} Individual cuts vary naturally from animal to animal.
+                            {{ box.freezer_guidance }} We pack our boxes generously, so most come in slightly over weight. Individual cuts vary naturally from animal to animal.
                         </p>
                     </article>
                 {% endfor %}
             </div>
+
+            <div class="mt-10 border border-forest/10 bg-white p-6 sm:p-8">
+                <p class="eyebrow mb-2 text-sage">Prepared and packed fresh</p>
+                <h3 class="font-display text-2xl font-semibold text-forest sm:text-3xl">Hung for 7 to 10 days, never frozen before it reaches you</h3>
+                <p class="mt-3 max-w-3xl leading-relaxed text-gray-700">
+                    MeatCrew in Colac hangs and ages our carcases for 7 to 10 days before cutting, then individually vacuum-seals, labels and date-stamps every pack so you can thaw only what you need. Check the use-by date on each pack: sealed steaks and roasts generally keep in the fridge for 7 to 14 days, mince and sausages are best cooked or frozen within 3 to 5 days, and anything you freeze straight away keeps for months.
+                </p>
+                <p class="mt-3 text-sm text-gray-600">
+                    Delivered in insulated packaging after 4pm within 60km of Ballarat, or free farm pickup in Snake Valley. <a href="{{ url('/delivery#refunds') }}" class="font-semibold text-sage underline hover:text-forest">See delivery and refunds</a>.
+                </p>
+            </div>
         </div>
     </section>
+
+    {% if catalogue.extras|length > 0 %}
+        <section class="border-t border-forest/10 bg-cream-dark py-16 lg:py-24">
+            <div class="mx-auto max-w-6xl px-6">
+                {% call section_heading(
+                    eyebrow="Individual cuts & bulk packs",
+                    size="md",
+                    intro="Add extra cuts to your box, or order individual packs on their own while stock lasts.",
+                    attrs={"class": "mb-10 max-w-2xl"}
+                ) %}
+                    Extra cuts when available
+                {% endcall %}
+
+                <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    {% for extra in catalogue.extras %}
+                        <article class="flex flex-col justify-between border border-forest/10 bg-white p-5">
+                            <div>
+                                <h3 class="font-display text-2xl font-semibold text-forest">{{ extra.name }}</h3>
+                                <p class="mt-1.5 text-sm leading-relaxed text-gray-600">{{ extra.description }}</p>
+                            </div>
+                            <div class="mt-4 flex items-baseline justify-between gap-2 border-t border-forest/10 pt-3">
+                                {% if extra.price_formatted is not none %}
+                                    <span class="font-bold text-forest">{{ extra.price_formatted }}</span>
+                                {% else %}
+                                    <span class="text-sm text-gray-600">Priced per drop</span>
+                                {% endif %}
+                                <span class="text-xs font-semibold text-sage" data-drop-stock="{{ extra.slug }}"></span>
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+
+                <div class="mt-12 flex flex-wrap justify-center gap-3">
+                    {% call button(href=url("/order"), attrs={"class": "px-8"}) %}Order or join the wait list{% endcall %}
+                    {% call button(href=url("/delivery"), variant="outline", attrs={"class": "px-7"}) %}Delivery &amp; pickup{% endcall %}
+                </div>
+            </div>
+        </section>
+    {% else %}
+        <section class="border-t border-forest/10 bg-cream-dark py-14">
+            <div class="mx-auto flex max-w-6xl flex-wrap justify-center gap-3 px-6">
+                {% call button(href=url("/order"), attrs={"class": "px-8"}) %}Order or join the wait list{% endcall %}
+                {% call button(href=url("/delivery"), variant="outline", attrs={"class": "px-7"}) %}Delivery &amp; pickup{% endcall %}
+            </div>
+        </section>
+    {% endif %}
 {%- endblock -%}

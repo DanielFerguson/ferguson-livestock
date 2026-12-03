@@ -4,12 +4,11 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::Serialize;
 
-use crate::actions::conversations::OrderConfirmationTexts;
-use crate::config::shop;
+use crate::actions::order_texts;
 use crate::models::{Drop, SmsMessage, SmsStatus};
 use crate::sms::quiet_hours::QuietHours;
 use crate::sms::twilio_errors::TwilioErrors;
-use crate::support::australian_mobile;
+use crate::support::{australian_mobile, melbourne};
 
 #[laravel::query]
 pub struct OrderTextFilters {
@@ -101,8 +100,8 @@ pub async fn index(Query(filters): Query<OrderTextFilters>) -> laravel::Result<P
 
         OrderTextRow {
             id: msg.id,
-            created_at: format_melbourne(msg.created_at),
-            sent_at: msg.sent_at.map(format_melbourne),
+            created_at: melbourne::datetime(msg.created_at),
+            sent_at: msg.sent_at.map(melbourne::datetime),
             orders,
             customer_name,
             to_formatted: australian_mobile::readable(&msg.to),
@@ -155,9 +154,8 @@ pub async fn index(Query(filters): Query<OrderTextFilters>) -> laravel::Result<P
     ))
 }
 
-pub async fn preview_drop(Params(drop_id): Params<i64>) -> laravel::Result<Response> {
-    let drop = Drop::find_or_fail(drop_id).await?;
-    let preview = OrderConfirmationTexts::preview(&drop).await?;
+pub async fn preview_drop(drop: Drop) -> laravel::Result<Response> {
+    let preview = order_texts::preview(&drop).await?;
     Ok(Json(preview).into_response())
 }
 
@@ -167,7 +165,7 @@ pub async fn send_drop(Valid(input): Valid<SendDropTextsInput>) -> laravel::Resu
     }
 
     let drop = Drop::find_or_fail(input.drop_id).await?;
-    let sent = OrderConfirmationTexts::send_now(&drop).await?;
+    let sent = order_texts::send_now(&drop).await?;
 
     let message = if sent == 0 {
         "Nobody is waiting for a text".to_owned()
@@ -178,12 +176,11 @@ pub async fn send_drop(Valid(input): Valid<SendDropTextsInput>) -> laravel::Resu
     };
     inertia::flash("toast", message)?;
 
-    Ok(Redirect::to("/admin/order-texts"))
+    Ok(redirect!(index))
 }
 
-pub async fn send_one(Params(message_id): Params<i64>) -> laravel::Result<Redirect> {
-    let message = SmsMessage::find_or_fail(message_id).await?;
-    OrderConfirmationTexts::send_waiting_now(&message).await?;
+pub async fn send_one(sms_message: SmsMessage) -> laravel::Result<Redirect> {
+    order_texts::send_waiting_now(&sms_message).await?;
     inertia::flash("toast", "Sending now")?;
 
     Ok(Redirect::back())
@@ -197,7 +194,7 @@ pub async fn send_bulk(Valid(input): Valid<BulkSendOrderTextsInput>) -> laravel:
 
     let mut sent = 0usize;
     for msg in &messages {
-        if OrderConfirmationTexts::send_waiting_now(msg).await? {
+        if order_texts::send_waiting_now(msg).await? {
             sent += 1;
         }
     }
@@ -205,11 +202,5 @@ pub async fn send_bulk(Valid(input): Valid<BulkSendOrderTextsInput>) -> laravel:
     let noun = if sent == 1 { "text" } else { "texts" };
     inertia::flash("toast", format!("{sent} {noun} sending now"))?;
 
-    Ok(Redirect::to("/admin/order-texts"))
-}
-
-fn format_melbourne(ts: laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%a %-d %b, %-I:%M%P"))
-        .unwrap_or_else(|_| ts.format("%a %-d %b, %-I:%M%P"))
+    Ok(redirect!(index))
 }

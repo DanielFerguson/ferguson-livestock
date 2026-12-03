@@ -1,11 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use app::checkout::handle_stripe_event::HandleStripeEvent;
-use app::checkout::order_payments::OrderPayments;
-use app::checkout::settle::SettleClosedCheckout;
-use app::checkout::start::{CheckoutRequest, StartCheckout};
-use app::http::handlers::{checkout, webhooks_stripe};
+use app::checkout::start::{self as checkout_start, CheckoutRequest};
+use app::checkout::{handle_stripe_event, order_payments};
+use app::http::handlers::{checkout, early_access, order_page, webhooks_stripe};
 use app::jobs::send_meta_event::SendMetaEvent;
 use app::mail::late_payment::LatePaymentNotification;
 use app::mail::new_order::NewOrderNotification;
@@ -19,7 +17,7 @@ use app::stock::ledger::{ReserveContext, SetAsideOrder, StockLedger};
 use app::support::errors::DomainError;
 use app::support::meta::MetaVisitor;
 use app::support::turnstile::Turnstile;
-use app::workflows::checkout::CheckoutSettlementWorkflow;
+use app::workflows::CheckoutSettlementWorkflow;
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::db::Json;
 use laravel::http::client;
@@ -148,10 +146,13 @@ fn checkout_test_app() -> Application {
     app::testing::create_with_routing(|routing, _| {
         routing
             .web(|route| {
+                route.get("/order", order_page::show);
+                route.get("/early/{drop:early_access_token}", early_access::show);
                 route.post("/checkout", checkout::store);
                 route.get("/checkout/cancel", checkout::cancel);
                 route.get("/order-confirmed", checkout::confirmed);
             })
+            .web(app::http::handlers::admin::routes)
             .api(|route| {
                 route
                     .post("/webhooks/stripe", webhooks_stripe::handle)
@@ -171,7 +172,7 @@ async fn start_checkout_holds_stock_adds_delivery_creates_stripe_session_and_dis
 
     let shop = create_stocked_drop(5, 10).await?;
 
-    let url = StartCheckout::run(CheckoutRequest {
+    let url = checkout_start::run(CheckoutRequest {
         drop_id: shop.drop.id,
         quantities: qty_map(&[(shop.box_5kg.id, 1), (shop.mince.id, 2)]),
         delivery_method: DeliveryMethod::Delivery,
@@ -259,7 +260,7 @@ async fn start_checkout_skips_delivery_and_address_for_pickup_and_dispatches_met
 
             let shop = create_stocked_drop(5, 10).await?;
 
-            StartCheckout::run(CheckoutRequest {
+            checkout_start::run(CheckoutRequest {
                 drop_id: shop.drop.id,
                 quantities: qty_map(&[(shop.mince.id, 1)]),
                 delivery_method: DeliveryMethod::Pickup,
@@ -371,7 +372,7 @@ async fn start_checkout_enforces_validation_rules_rate_limits_and_stripe_rollbac
     ];
 
     for (idx, (quantities, delivery_method, day, either_night, expected_msg)) in invalid_cases.into_iter().enumerate() {
-        let err = StartCheckout::run(CheckoutRequest {
+        let err = checkout_start::run(CheckoutRequest {
             drop_id: shop.drop.id,
             quantities,
             delivery_method,
@@ -391,7 +392,7 @@ async fn start_checkout_enforces_validation_rules_rate_limits_and_stripe_rollbac
 
     // 5 visitor tries per 10 minutes
     for _ in 0..5 {
-        let _ = StartCheckout::run(CheckoutRequest {
+        let _ = checkout_start::run(CheckoutRequest {
             drop_id: shop.drop.id,
             quantities: qty_map(&[]),
             delivery_method: DeliveryMethod::Pickup,
@@ -407,7 +408,7 @@ async fn start_checkout_enforces_validation_rules_rate_limits_and_stripe_rollbac
         .await
         .unwrap_err();
     }
-    let rate_err = StartCheckout::run(CheckoutRequest {
+    let rate_err = checkout_start::run(CheckoutRequest {
         drop_id: shop.drop.id,
         quantities: qty_map(&[(shop.mince.id, 1)]),
         delivery_method: DeliveryMethod::Pickup,
@@ -431,7 +432,7 @@ async fn start_checkout_enforces_validation_rules_rate_limits_and_stripe_rollbac
 
     // Stripe error rolls back reserved stock immediately
     stripe.fail_next("Stripe is offline");
-    let stripe_err = StartCheckout::run(CheckoutRequest {
+    let stripe_err = checkout_start::run(CheckoutRequest {
         drop_id: shop.drop.id,
         quantities: qty_map(&[(shop.box_5kg.id, 1)]),
         delivery_method: DeliveryMethod::Pickup,
@@ -458,7 +459,7 @@ async fn start_checkout_enforces_validation_rules_rate_limits_and_stripe_rollbac
     let mut box_item = shop.box_5kg.clone();
     update!(box_item { available: Some(0_i32) }).await?;
     for _ in 0..8 {
-        let err = StartCheckout::run(CheckoutRequest {
+        let err = checkout_start::run(CheckoutRequest {
             drop_id: shop.drop.id,
             quantities: qty_map(&[(shop.box_5kg.id, 1)]),
             delivery_method: DeliveryMethod::Pickup,
@@ -508,12 +509,12 @@ async fn start_checkout_enforces_turnstile_when_enabled(_app: Application) -> la
             http.assert_nothing_sent();
             drop(http);
 
-            // Cloudflare rejects bad token -> StartCheckout returns FailedBotCheck
+            // Cloudflare rejects bad token -> checkout_start::run returns FailedBotCheck
             let http_reject = client::fake().with(
                 "challenges.cloudflare.com/*",
                 json!({ "success": false, "error-codes": ["invalid-input-response"] }),
             );
-            let err = StartCheckout::run(CheckoutRequest {
+            let err = checkout_start::run(CheckoutRequest {
                 drop_id: shop.drop.id,
                 quantities: qty_map(&[(shop.mince.id, 1)]),
                 delivery_method: DeliveryMethod::Pickup,
@@ -537,7 +538,7 @@ async fn start_checkout_enforces_turnstile_when_enabled(_app: Application) -> la
 
             // Cloudflare accepts genuine token
             let http_ok = client::fake().with("challenges.cloudflare.com/*", json!({ "success": true }));
-            let url = StartCheckout::run(CheckoutRequest {
+            let url = checkout_start::run(CheckoutRequest {
                 drop_id: shop.drop.id,
                 quantities: qty_map(&[(shop.mince.id, 1)]),
                 delivery_method: DeliveryMethod::Pickup,
@@ -574,7 +575,7 @@ async fn start_checkout_lets_go_of_earlier_unpaid_checkouts_and_keeps_paid(app: 
     let shop = create_stocked_drop(5, 10).await?;
 
     // First checkout: 1 box
-    StartCheckout::run(CheckoutRequest {
+    checkout_start::run(CheckoutRequest {
         drop_id: shop.drop.id,
         quantities: qty_map(&[(shop.box_5kg.id, 1)]),
         delivery_method: DeliveryMethod::Pickup,
@@ -591,7 +592,7 @@ async fn start_checkout_lets_go_of_earlier_unpaid_checkouts_and_keeps_paid(app: 
     assert_eq!(DropItem::find_or_fail(shop.box_5kg.id).await?.available, Some(4));
 
     // Second checkout by same visitor releases the first box
-    StartCheckout::run(CheckoutRequest {
+    checkout_start::run(CheckoutRequest {
         drop_id: shop.drop.id,
         quantities: qty_map(&[(shop.mince.id, 1)]),
         delivery_method: DeliveryMethod::Pickup,
@@ -624,7 +625,7 @@ async fn start_checkout_lets_go_of_earlier_unpaid_checkouts_and_keeps_paid(app: 
         phone: None,
         shipping_address: None,
     });
-    StartCheckout::run(CheckoutRequest {
+    checkout_start::run(CheckoutRequest {
         drop_id: shop.drop.id,
         quantities: qty_map(&[(shop.box_5kg.id, 1)]),
         delivery_method: DeliveryMethod::Pickup,
@@ -883,7 +884,7 @@ async fn handle_stripe_event_covers_all_five_events_and_late_payment_recovery_or
         attempts: 0,
     })
     .await?;
-    HandleStripeEvent::handle(&processing_evt).await?;
+    handle_stripe_event::handle(&processing_evt).await?;
     order.refresh().await?;
     assert_eq!(order.status, OrderStatus::Processing);
     assert_eq!(DropItem::find_or_fail(shop.box_5kg.id).await?.available, Some(4));
@@ -904,7 +905,7 @@ async fn handle_stripe_event_covers_all_five_events_and_late_payment_recovery_or
         }),
         ..processing_evt.clone()
     };
-    HandleStripeEvent::handle(&async_ok_evt).await?;
+    handle_stripe_event::handle(&async_ok_evt).await?;
     order.refresh().await?;
     assert_eq!(order.status, OrderStatus::Paid);
 
@@ -923,7 +924,7 @@ async fn handle_stripe_event_covers_all_five_events_and_late_payment_recovery_or
         }),
         ..processing_evt.clone()
     };
-    HandleStripeEvent::handle(&refund_evt).await?;
+    handle_stripe_event::handle(&refund_evt).await?;
     order.refresh().await?;
     assert_eq!(order.amount_refunded, 5000);
     assert_eq!(DropItem::find_or_fail(shop.box_5kg.id).await?.available, Some(4));
@@ -953,7 +954,7 @@ async fn handle_stripe_event_covers_all_five_events_and_late_payment_recovery_or
         }),
         ..processing_evt.clone()
     };
-    HandleStripeEvent::handle(&fail_evt).await?;
+    handle_stripe_event::handle(&fail_evt).await?;
     order_fail.refresh().await?;
     assert_eq!(order_fail.status, OrderStatus::Failed);
     assert_eq!(DropItem::find_or_fail(shop.mince.id).await?.available, Some(10));
@@ -1004,7 +1005,7 @@ async fn handle_stripe_event_ignores_foreign_sessions_and_refunds_late_soldout_o
         attempts: 0,
     })
     .await?;
-    HandleStripeEvent::handle(&foreign_evt).await?;
+    handle_stripe_event::handle(&foreign_evt).await?;
     order_foreign.refresh().await?;
     assert_eq!(order_foreign.status, OrderStatus::Pending);
 
@@ -1024,7 +1025,7 @@ async fn handle_stripe_event_ignores_foreign_sessions_and_refunds_late_soldout_o
         stripe_checkout_session_id: Some("cs_late_soldout".to_owned()),
     })
     .await?;
-    OrderPayments::mark_expired(&mut timed_out).await?;
+    order_payments::mark_expired(&mut timed_out).await?;
     // Buy all remaining mince so reclaim fails
     StockLedger::reserve(
         &shop.drop,
@@ -1052,8 +1053,8 @@ async fn handle_stripe_event_ignores_foreign_sessions_and_refunds_late_soldout_o
         phone: Some("+61400000099".to_owned()),
         shipping_address: None,
     };
-    assert!(!OrderPayments::mark_paid(&mut timed_out, &late_session).await?);
-    assert!(!OrderPayments::mark_paid(&mut timed_out, &late_session).await?);
+    assert!(!order_payments::mark_paid(&mut timed_out, &late_session).await?);
+    assert!(!order_payments::mark_paid(&mut timed_out, &late_session).await?);
     timed_out.refresh().await?;
     assert_eq!(timed_out.status, OrderStatus::Expired);
     assert_eq!(timed_out.amount_refunded, timed_out.total);
@@ -1073,7 +1074,7 @@ async fn stripe_webhook_handler_verifies_hmac_deduplicates_and_retries_failed_ev
     let app = app::testing::configure_slice()
         .with_env("STRIPE_WEBHOOK_SECRET", "whsec_test")
         .with_routing(|routing, _| {
-            routing.api(|route| {
+            routing.web(app::http::handlers::admin::routes).api(|route| {
                 route
                     .post("/webhooks/stripe", webhooks_stripe::handle)
                     .without_middleware::<PreventRequestForgery>();
@@ -1335,8 +1336,7 @@ async fn checkout_http_handlers_store_cancel_and_confirmed_work_end_to_end(_app:
                 .await
                 .assert_redirect_to("/order");
 
-            // Keep SettleClosedCheckout & Sha256 exercised
-            let _ = SettleClosedCheckout;
+            // Keep Sha256 exercised
             let _ = Sha256::digest(b"ok");
 
             Ok::<_, laravel::Error>(())
@@ -1362,7 +1362,7 @@ async fn order_payments_handles_cash_orders_and_late_payment_reclaim_of_bundles(
         },
     )
     .await?;
-    assert!(OrderPayments::mark_cash_received(&mut cash).await?);
+    assert!(order_payments::mark_cash_received(&mut cash).await?);
     assert_eq!(cash.status, OrderStatus::Paid);
     assert!(cash.paid_at.is_some());
     mail.assert_nothing_sent();
@@ -1378,7 +1378,7 @@ async fn order_payments_handles_cash_orders_and_late_payment_reclaim_of_bundles(
     )
     .await?;
     assert_eq!(DropItem::find_or_fail(shop.box_5kg.id).await?.available, Some(2));
-    assert!(OrderPayments::cancel_cash_order(&mut cash_cancel).await?);
+    assert!(order_payments::cancel_cash_order(&mut cash_cancel).await?);
     assert_eq!(cash_cancel.status, OrderStatus::Expired);
     assert_eq!(DropItem::find_or_fail(shop.box_5kg.id).await?.available, Some(4));
 
@@ -1399,7 +1399,7 @@ async fn order_payments_handles_cash_orders_and_late_payment_reclaim_of_bundles(
         stripe_checkout_session_id: Some("cs_late_bundle".to_owned()),
     })
     .await?;
-    OrderPayments::mark_expired(&mut late_bundle).await?;
+    order_payments::mark_expired(&mut late_bundle).await?;
     assert_eq!(DropItem::find_or_fail(shop.box_5kg.id).await?.available, Some(4));
 
     let paid_session = CheckoutSession {
@@ -1414,7 +1414,7 @@ async fn order_payments_handles_cash_orders_and_late_payment_reclaim_of_bundles(
         phone: None,
         shipping_address: None,
     };
-    assert!(OrderPayments::mark_paid(&mut late_bundle, &paid_session).await?);
+    assert!(order_payments::mark_paid(&mut late_bundle, &paid_session).await?);
     assert_eq!(late_bundle.status, OrderStatus::Paid);
     assert!(late_bundle.released_at.is_none());
     assert_eq!(DropItem::find_or_fail(shop.box_5kg.id).await?.available, Some(2));

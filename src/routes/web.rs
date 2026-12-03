@@ -2,11 +2,11 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{admin, checkout, customer_orders, early_access, order_page, pages, sitemaps, waitlist};
-use crate::http::middleware::marketing_response_cache::MarketingResponseCache;
-use crate::http::middleware::prevent_indexing::PreventIndexing;
+use crate::http::middleware::marketing_response_cache::marketing_response_cache;
+use crate::http::middleware::prevent_indexing::prevent_indexing;
 
 pub fn routes(route: &mut Router) {
-    route.middleware(MarketingResponseCache).group(|route| {
+    route.middleware(marketing_response_cache).group(|route| {
         route.get("/", pages::home);
         route.get("/beef-boxes", pages::beef_boxes);
         route.get("/our-story", pages::our_story);
@@ -25,24 +25,27 @@ pub fn routes(route: &mut Router) {
     route.post("/waitlist", waitlist::store);
     route.get("/thank-you", pages::thank_you);
 
-    route.get("/order", order_page::show).middleware(PreventIndexing);
+    route.get("/order", order_page::show).middleware(prevent_indexing);
     route.post("/checkout", checkout::store);
 
     route
-        .middleware((PreventIndexing, Throttle::per_minute(60)))
+        .middleware((prevent_indexing, Throttle::per_minute(60)))
         .group(|route| {
-            route.get("/early/{token}", early_access::show);
-            route.get("/early/{token}/stock", early_access::stock);
+            route.get("/early/{drop:early_access_token}", early_access::show);
+            route.get("/early/{drop:early_access_token}/stock", early_access::stock);
         });
 
     route
-        .middleware((PreventIndexing, Throttle::per_minute(30)))
+        .middleware((prevent_indexing, Throttle::per_minute(30)))
         .group(|route| {
-            route.get("/orders/{token}", customer_orders::show);
-            route.post("/orders/{token}/night", customer_orders::change_night);
-            route.post("/orders/{token}/email", customer_orders::resend_email);
-            route.post("/orders/{token}/feedback", customer_orders::leave_feedback);
-            route.post("/orders/{token}/arrived", customer_orders::announce_arrival);
+            route.get("/orders/{order:access_token}", customer_orders::show);
+            route.post("/orders/{order:access_token}/night", customer_orders::change_night);
+            route.post("/orders/{order:access_token}/email", customer_orders::resend_email);
+            route.post("/orders/{order:access_token}/feedback", customer_orders::leave_feedback);
+            route.post(
+                "/orders/{order:access_token}/arrived",
+                customer_orders::announce_arrival,
+            );
         });
 
     route.middleware(Throttle::per_minute(20)).group(|route| {

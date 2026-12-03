@@ -1,6 +1,10 @@
-use laravel::mail::{Mailable, Message};
-use laravel::view::{data, view};
+use laravel::mail::Mailable;
 
+#[derive(Mailable)]
+#[mail(
+    subject = "A background job failed on the Ferguson Livestock site",
+    view = "mail.job-failed-alert"
+)]
 pub struct JobFailedAlertMail {
     pub job_name: String,
     pub reason: String,
@@ -12,19 +16,5 @@ impl JobFailedAlertMail {
             job_name: job_name.into(),
             reason: reason.into(),
         }
-    }
-}
-
-impl Mailable for JobFailedAlertMail {
-    fn build(&self) -> laravel::Result<Message> {
-        Ok(Message::new()
-            .subject("A background job failed on the Ferguson Livestock site")
-            .view(view(
-                "mail.job-failed-alert",
-                data! {
-                    job_name => self.job_name,
-                    reason => self.reason,
-                },
-            )))
     }
 }

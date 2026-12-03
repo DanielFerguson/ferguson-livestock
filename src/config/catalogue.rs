@@ -47,8 +47,8 @@ pub const PRODUCTS: &[ProductSeed] = &[
         box_details: Some(BoxSeed {
             weight_kg: 5,
             contents: &[
-                "Approximately 750g primary cuts — scotch, porterhouse, eye fillet or T-bone",
-                "Approximately 1.5kg secondary cuts — rump, osso buco, schnitzel, diced beef, ribs or oyster blade",
+                "Approximately 750g primary cuts: scotch, porterhouse, eye fillet or T-bone",
+                "Approximately 1.5kg secondary cuts: rump, osso buco, schnitzel, diced beef, ribs or oyster blade",
                 "Approximately 1.5kg roast",
                 "Approximately 500g sausages",
                 "Approximately 1kg mince",
@@ -70,8 +70,8 @@ pub const PRODUCTS: &[ProductSeed] = &[
         box_details: Some(BoxSeed {
             weight_kg: 10,
             contents: &[
-                "Approximately 1.5kg primary cuts — scotch, porterhouse, eye fillet or T-bone",
-                "Approximately 3kg secondary cuts — rump, osso buco, schnitzel, diced beef, ribs or oyster blade",
+                "Approximately 1.5kg primary cuts: scotch, porterhouse, eye fillet or T-bone",
+                "Approximately 3kg secondary cuts: rump, osso buco, schnitzel, diced beef, ribs or oyster blade",
                 "Approximately 3kg roast",
                 "Approximately 1kg sausages",
                 "Approximately 2kg mince",
@@ -83,7 +83,7 @@ pub const PRODUCTS: &[ProductSeed] = &[
     ProductSeed {
         slug: "beef-mince-500g",
         name: "500g Beef Mince",
-        description: "Versatile Murray Grey beef mince.",
+        description: "500g pack of Murray Grey beef mince.",
         product_type: ProductType::Extra,
         suggested_price_cents: 1200,
         bundle: None,
@@ -116,7 +116,7 @@ pub const PRODUCTS: &[ProductSeed] = &[
     ProductSeed {
         slug: "beef-bones-2kg",
         name: "2kg Beef Bones",
-        description: "Great for stock, broth, or pet bones.",
+        description: "Great for stock, broth or pet bones.",
         product_type: ProductType::Extra,
         suggested_price_cents: 1000,
         bundle: None,
@@ -125,7 +125,7 @@ pub const PRODUCTS: &[ProductSeed] = &[
     ProductSeed {
         slug: "sausage-packs-6",
         name: "Sausage Pack (6)",
-        description: "Six premium beef sausages.",
+        description: "Six Murray Grey beef sausages.",
         product_type: ProductType::Extra,
         suggested_price_cents: 1200,
         bundle: None,
@@ -143,7 +143,7 @@ pub const PRODUCTS: &[ProductSeed] = &[
     ProductSeed {
         slug: "porterhouse",
         name: "Porterhouse Steak",
-        description: "Premium porterhouse steak.",
+        description: "Murray Grey porterhouse steak.",
         product_type: ProductType::Extra,
         suggested_price_cents: 1800,
         bundle: None,
@@ -161,7 +161,7 @@ pub const PRODUCTS: &[ProductSeed] = &[
     ProductSeed {
         slug: "delivery-fee",
         name: "Delivery",
-        description: "Flat fee delivery to your door in the Ballarat region.",
+        description: "Flat-fee evening delivery within 60km of Ballarat.",
         product_type: ProductType::Delivery,
         suggested_price_cents: 1500,
         bundle: None,

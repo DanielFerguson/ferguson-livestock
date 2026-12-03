@@ -2,10 +2,9 @@ use laravel::auth::Authenticated;
 use laravel::http::{Json, Redirect, Request, Response};
 use laravel::prelude::*;
 use serde::Serialize;
-use uuid::Uuid;
 
-use crate::config::shop;
 use crate::models::{Notification, USER_SUBSCRIBABLE_TYPE, User};
+use crate::support::melbourne;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,8 +68,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
                 title,
                 body,
                 status,
-                read_at: row.read_at.map(format_melbourne),
-                created_at: format_melbourne(row.created_at),
+                read_at: row.read_at.map(melbourne::datetime),
+                created_at: melbourne::datetime(row.created_at),
                 actions,
             }
         })
@@ -85,18 +84,13 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
 pub async fn mark_read(
     Authenticated(user): Authenticated<User>,
-    Params(id): Params<Uuid>,
+    mut notification: Notification,
     request: Request,
 ) -> laravel::Result<Response> {
-    let mut notification = Notification::query()
-        .filter(
-            Notification::id.eq(id)
-                & Notification::notifiable_type.eq(USER_SUBSCRIBABLE_TYPE)
-                & Notification::notifiable_id.eq(user.id),
-        )
-        .first()
-        .await?
-        .or_abort(404)?;
+    laravel::abort_unless(
+        notification.notifiable_type == USER_SUBSCRIBABLE_TYPE && notification.notifiable_id == user.id,
+        404,
+    )?;
 
     notification.mark_read().await?;
 
@@ -116,10 +110,4 @@ pub async fn mark_all_read(Authenticated(user): Authenticated<User>, request: Re
     }
 
     Ok(Redirect::back().into_response())
-}
-
-fn format_melbourne(ts: laravel::time::Timestamp) -> String {
-    ts.in_tz(shop::TIMEZONE)
-        .map(|z| z.format("%a %-d %b, %-I:%M%P"))
-        .unwrap_or_else(|_| ts.format("%a %-d %b, %-I:%M%P"))
 }

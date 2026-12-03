@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use app::actions::drops::{self, SaveDropInput, SetDropItemInput};
 use app::actions::orders::{self, CashAddressInput, RecordCashOrderInput};
-use app::actions::preflight::{CheckDropBeforeItOpens, RunDropPreflight};
+use app::actions::preflight;
 use app::actions::products::{self, SaveProductInput};
-use app::checkout::start::{CheckoutRequest, StartCheckout};
+use app::checkout::start::{self as checkout_start, CheckoutRequest};
 use app::config::shop;
 use app::jobs::send_meta_event::SendMetaEvent;
 use app::listeners::alert_admin_of_failed_job::notify_failed_job;
@@ -32,7 +32,7 @@ use app::services::{
 use app::stock::ledger::{SetAsideOrder, StockLedger};
 use app::support::errors::DomainError;
 use app::support::turnstile::Turnstile;
-use app::workflows::checkout::{CheckoutSettlementWorkflow, DropPreflightWorkflow};
+use app::workflows::{CheckoutSettlementWorkflow, DropPreflightWorkflow, settled_token};
 use laravel::db::sqlx::AssertSqlSafe;
 use laravel::db::{self, Json};
 use laravel::http::client;
@@ -169,6 +169,7 @@ async fn customer_and_farm_order_mailables_render_correctly_and_escape_html(_app
     assert!(conf_html.contains("Delivery"));
     assert!(conf_html.contains("$175"));
     assert!(conf_html.contains("Saturday night, 14 November"));
+    assert!(conf_html.contains("after 4pm"));
     assert!(conf_html.contains("1 Main St"));
     assert!(conf_html.contains("Ballarat 3350"));
     assert!(conf_html.contains(&paid.page_url()));
@@ -211,7 +212,7 @@ async fn customer_and_farm_order_mailables_render_correctly_and_escape_html(_app
         .unwrap()
         .to_owned();
     assert!(ful_html.contains("Thanks again for buying from us."));
-    assert!(!ful_html.contains("We’ll be in touch to confirm a time."));
+    assert!(!ful_html.contains("We’ll text you closer to the time."));
 
     let refunded = make_order_for_mail(
         OrderStatus::Paid,
@@ -238,12 +239,12 @@ async fn customer_and_farm_order_mailables_render_correctly_and_escape_html(_app
     );
 
     let pickup = make_order_for_mail(OrderStatus::Paid, DeliveryMethod::Pickup, None, "Sam Buyer", 0).await?;
-    assert!(
-        mail::render(OrderConfirmation::for_order(pickup).await?)?
-            .html()
-            .unwrap()
-            .contains("from Snake Valley, Saturday or Sunday, 10am to 4pm.")
-    );
+    let pickup_html = mail::render(OrderConfirmation::for_order(pickup).await?)?
+        .html()
+        .unwrap()
+        .to_owned();
+    assert!(pickup_html.contains("from 306 Snake Valley-Chepstowe Rd, Snake Valley, Saturday or Sunday, 10am to 4pm"));
+    assert!(pickup_html.contains("/farm\">open in Google Maps</a>"));
 
     // 3. XSS / Markdown safety
     let xss = make_order_for_mail(
@@ -715,7 +716,7 @@ async fn run_drop_preflight_checks_all_conditions_and_infra(_app: Application) -
                 json!({ "success": false, "error-codes": ["invalid-input-response"] }),
             );
 
-            let report = RunDropPreflight::run(&mut drop).await?;
+            let report = preflight::run(&mut drop).await?;
             assert!(report.passed, "expected ready drop to pass: {:?}", report.problems);
             assert!(report.problems.is_empty());
             assert_eq!(drop.preflight_ran_at, Some(laravel::now().timestamp()));
@@ -729,7 +730,7 @@ async fn run_drop_preflight_checks_all_conditions_and_infra(_app: Application) -
                 unit_amount: Some(15_000),
                 product_name: Some("5kg Beef Box".to_owned()),
             });
-            let wrong_price = RunDropPreflight::run(&mut drop).await?;
+            let wrong_price = preflight::run(&mut drop).await?;
             assert!(!wrong_price.passed);
             assert!(wrong_price.problems.iter().any(|p| p.contains("5kg Beef Box: Stripe charges $150")));
 
@@ -748,8 +749,14 @@ async fn run_drop_preflight_checks_all_conditions_and_infra(_app: Application) -
             )
             .insert()
             .await?;
-            let with_failed = RunDropPreflight::run(&mut drop).await?;
+            db::query!(
+                "INSERT INTO workflow_runs (id, workflow, input, context, connection, queue, status, error, created_at) VALUES ('wf-1', 'orders.settle', '{{}}', '{{}}', 'database', 'default', 'failed', 'boom', {failed_at})"
+            )
+            .insert()
+            .await?;
+            let with_failed = preflight::run(&mut drop).await?;
             assert!(with_failed.problems.iter().any(|p| p.contains("1 background job has failed")));
+            assert!(with_failed.problems.iter().any(|p| p.contains("1 workflow run has failed")));
 
             Ok::<_, laravel::Error>(())
         })
@@ -765,12 +772,12 @@ async fn run_drop_preflight_checks_all_conditions_and_infra(_app: Application) -
             stripe.set_endpoints(Vec::new());
             local_app.swap_as(stripe as Arc<dyn PaymentGateway>);
 
-            let report = RunDropPreflight::run(&mut drop).await?;
+            let report = preflight::run(&mut drop).await?;
             assert!(report.passed, "local preflight should pass: {:?}", report.problems);
 
             // Empty drop flags missing product & delivery fee & delivery day
             let mut empty = Drop::factory().create().await?;
-            let empty_report = RunDropPreflight::run(&mut empty).await?;
+            let empty_report = preflight::run(&mut empty).await?;
             assert!(!empty_report.passed);
             assert!(
                 empty_report
@@ -808,7 +815,7 @@ async fn run_drop_preflight_checks_all_conditions_and_infra(_app: Application) -
                 json!({ "success": false, "error-codes": ["invalid-input-secret"] }),
             );
 
-            let report = RunDropPreflight::run(&mut drop).await?;
+            let report = preflight::run(&mut drop).await?;
             assert!(!report.passed);
             let joined = report.problems.join("\n");
             assert!(joined.contains("Debug mode is on"));
@@ -876,7 +883,8 @@ async fn workflow_checkout_settlement_sleeps_until_expiry_after_grace_check(app:
         .create()
         .await?;
 
-    let _url = StartCheckout::run(CheckoutRequest {
+    let workflows = workflow::fake();
+    let _url = checkout_start::run(CheckoutRequest {
         drop_id: live_drop.id,
         quantities: qty_map(&[(box_item.id, 1)]),
         delivery_method: DeliveryMethod::Pickup,
@@ -890,6 +898,7 @@ async fn workflow_checkout_settlement_sleeps_until_expiry_after_grace_check(app:
         either_night: false,
     })
     .await?;
+    drop(workflows);
 
     let order = Order::query()
         .filter(Order::drop_id.eq(live_drop.id))
@@ -902,12 +911,13 @@ async fn workflow_checkout_settlement_sleeps_until_expiry_after_grace_check(app:
             order_id: order.id,
             due_at: order.created_at.plus(2.minutes()),
         })
+        .claim(settled_token(order.id))
         .await;
-    settle_run.assert_sleeping();
+    settle_run.assert_waiting_for(settled_token(order.id));
 
-    // Advance past 2m grace check -> must STILL be Pending and sleeping until expires_at (+15m)!
+    // Advance past 2m grace check -> must STILL be Pending and waiting until expires_at (+15m)!
     app.travel(3.minutes());
-    settle_run.advance().await.assert_sleeping();
+    settle_run.advance().await.assert_waiting_for(settled_token(order.id));
     assert_eq!(Order::find_or_fail(order.id).await?.status, OrderStatus::Pending);
     assert_eq!(DropItem::find_or_fail(box_item.id).await?.available, Some(4));
 
@@ -1005,7 +1015,7 @@ async fn console_commands_sweep_orders_and_run_preflights(app: Application) -> l
 
     // Order 1: expired 40 min ago at Stripe -> swept to Expired, stock restored
     app.travel(-40.minutes());
-    StartCheckout::run(CheckoutRequest {
+    checkout_start::run(CheckoutRequest {
         drop_id: drop.id,
         quantities: qty_map(&[(box_item.id, 1)]),
         delivery_method: DeliveryMethod::Pickup,
@@ -1021,7 +1031,7 @@ async fn console_commands_sweep_orders_and_run_preflights(app: Application) -> l
     .await?;
 
     // Order 2: paid at Stripe but webhook lost -> swept to Paid
-    StartCheckout::run(CheckoutRequest {
+    checkout_start::run(CheckoutRequest {
         drop_id: drop.id,
         quantities: qty_map(&[(box_item.id, 1)]),
         delivery_method: DeliveryMethod::Pickup,
@@ -1076,7 +1086,7 @@ async fn console_commands_sweep_orders_and_run_preflights(app: Application) -> l
 
     // Order 5: fresh pending order (10 min ago, still inside 15m hold -> untouched)
     app.travel(-10.minutes());
-    StartCheckout::run(CheckoutRequest {
+    checkout_start::run(CheckoutRequest {
         drop_id: drop.id,
         quantities: qty_map(&[(box_item.id, 1)]),
         delivery_method: DeliveryMethod::Pickup,
@@ -1157,16 +1167,16 @@ async fn console_commands_sweep_orders_and_run_preflights(app: Application) -> l
     assert!(Drop::find_or_fail(far.id).await?.preflight_ran_at.is_none());
     workflows.assert_started_where::<DropPreflightWorkflow>(|wf| wf.drop_id == within_hour.id);
 
-    // Calling CheckDropBeforeItOpens when lock is held skips cleanly
+    // Calling preflight::check_before_opening when lock is held skips cleanly
     let soon_locked = Drop::factory()
         .published()
         .state(move |d, _| d.opens_at(soon_at))
         .create()
         .await?;
-    let lock = laravel::cache::lock(&CheckDropBeforeItOpens::lock_key(soon_locked.id), 120.seconds())?;
+    let lock = laravel::cache::lock(&preflight::lock_key(soon_locked.id), 120.seconds())?;
     assert!(lock.acquire().await?);
     let mut soon_mut = soon_locked.clone();
-    assert!(!CheckDropBeforeItOpens::run(&mut soon_mut).await?);
+    assert!(!preflight::check_before_opening(&mut soon_mut).await?);
     assert!(Drop::find_or_fail(soon_locked.id).await?.preflight_ran_at.is_none());
     let _ = lock.release().await;
 
@@ -1445,6 +1455,85 @@ async fn domain_actions_orders_record_cash_night_change_hand_over_and_arrival(
     assert!(orders::can_announce_arrival(&pickup).await?);
     assert!(orders::announce_arrival(&pickup).await?);
     assert!(!orders::announce_arrival(&pickup).await?);
+
+    Ok(())
+}
+
+#[derive(laravel::queue::Queueable)]
+struct FailingAlertWorkflow;
+
+#[laravel::workflow::workflow(name = "tests.failing_alert")]
+impl FailingAlertWorkflow {
+    async fn handle(self, run: &laravel::workflow::Run) -> laravel::Result<()> {
+        run.step("explode", async {
+            Err::<(), _>(laravel::workflow::fatal(laravel::Error::msg("workflow exploded")))
+        })
+        .await?;
+
+        Ok(())
+    }
+}
+
+#[laravel::test]
+async fn alert_admin_of_failed_workflow_emails_admin_on_permanent_failure(app: Application) -> laravel::Result<()> {
+    let fake_mail = mail::fake();
+
+    let run = app.workflow(FailingAlertWorkflow).await;
+    run.assert_failed();
+
+    fake_mail.assert_sent_times::<JobFailedAlertMail>(1);
+    fake_mail.assert_sent_where::<JobFailedAlertMail>(|m| {
+        m.has_to("admin@fergusonlivestock.com.au")
+            && m.mailable().job_name == "tests.failing_alert"
+            && m.mailable().reason.contains("workflow exploded")
+    });
+
+    Ok(())
+}
+
+fn error_debug_app(debug: bool) -> Application {
+    app::testing::configure()
+        .with_env("APP_DEBUG", if debug { "true" } else { "false" })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/__test-500", || async {
+                    Err::<&str, _>(laravel::Error::msg("secret debug boom"))
+                });
+            });
+        })
+        .create()
+}
+
+fn debug_enabled_error_app() -> Application {
+    error_debug_app(true)
+}
+
+fn debug_disabled_error_app() -> Application {
+    error_debug_app(false)
+}
+
+#[laravel::test(app = debug_enabled_error_app)]
+async fn app_debug_true_preserves_debug_page_on_5xx_while_rendering_custom_404(
+    app: Application,
+) -> laravel::Result<()> {
+    let server_err = app.get("/__test-500").await;
+    server_err.assert_status(500);
+    server_err.assert_see("secret debug boom");
+    server_err.assert_dont_see("Something went wrong on our side.");
+
+    let not_found = app.get("/missing-paddock").await;
+    not_found.assert_not_found();
+    not_found.assert_see("This page has wandered off.");
+
+    Ok(())
+}
+
+#[laravel::test(app = debug_disabled_error_app)]
+async fn app_debug_false_renders_custom_500_page(app: Application) -> laravel::Result<()> {
+    let server_err = app.get("/__test-500").await;
+    server_err.assert_status(500);
+    server_err.assert_see("Something went wrong on our side.");
+    server_err.assert_dont_see("secret debug boom");
 
     Ok(())
 }

@@ -27,21 +27,23 @@ fn push_app() -> Application {
             ("VAPID_SUBJECT", "mailto:daniel@example.com"),
         ])
         .with_routing(|routing, _| {
-            routing.api(|route: &mut Router| {
-                route.post(
-                    "/_test/send-admin-push",
-                    |web_push: Inject<WebPushService>| async move {
-                        web_push.send_to_admin(&AdminPush::test()).await?;
-                        Ok::<_, laravel::Error>(StatusCode::NO_CONTENT)
-                    },
-                );
-            });
+            routing
+                .web(app::http::handlers::admin::routes)
+                .api(|route: &mut Router| {
+                    route.post(
+                        "/_test/send-admin-push",
+                        |web_push: Inject<WebPushService>| async move {
+                            web_push.send_to_admin(&AdminPush::test()).await?;
+                            Ok::<_, laravel::Error>(StatusCode::NO_CONTENT)
+                        },
+                    );
+                });
         })
         .create()
 }
 
 fn push_app_without_admin_email() -> Application {
-    app::testing::configure_slice()
+    app::testing::configure()
         .with_envs([
             ("APP_URL", "https://fergusonlivestock.com.au"),
             ("SHOP_ADMIN_EMAIL", ""),

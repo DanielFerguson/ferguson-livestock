@@ -13,7 +13,7 @@
 
     <div class="bg-cream-dark px-6 py-16 print:hidden">
         {% call confirmation_letter(
-            heading="Thanks, " ~ first_name ~ "!",
+            heading=("Thanks, " ~ first_name ~ "!") if first_name else "Thanks!",
             subheading=subheading,
             shop_name=shop.name,
             locality=shop.location.locality,
@@ -28,9 +28,9 @@
             {% elif order.is_processing %}
                 <p>Your bank payment usually takes a few business days to clear. We’re holding your order in the meantime.</p>
             {% elif order.is_fulfilled %}
-                <p>Thank you for supporting our small family farm. We hope you enjoy every bit of it, and we’d love to hear how it went at the bottom of this page.</p>
+                <p>Thanks for buying from us. We hope you enjoy the beef, and if you’ve got a minute, let us know how it went at the bottom of this page.</p>
             {% else %}
-                <p>Thank you for supporting our small family farm! Your beef is cut and vacuum-sealed fresh at a licensed facility in Colac. It’s never frozen, and we’ll have it ready for you.</p>
+                <p>Thanks for your order. Your beef is hung for 7 to 10 days, then cut, labelled and vacuum-sealed fresh by MeatCrew in Colac, never frozen, and we’ll have it ready for you.</p>
             {% endif %}
 
             {% include "pages.order-details._fulfilment" %}
