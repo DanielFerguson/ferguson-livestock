@@ -1,0 +1,52 @@
+{# How the order reaches the customer. #}
+{%- from "components.button" import button -%}
+{%- from "components.svg-icon" import svg_icon -%}
+{%- set _night_err = error("night", form="night") -%}
+
+<section id="delivery" aria-labelledby="delivery-heading" class="border-t border-gray-100 pt-6">
+    {% if order.is_delivery %}
+        <h2 id="delivery-heading" class="mb-3 font-display text-2xl font-semibold text-forest">Delivery</h2>
+        {% if order.is_refunded_in_full %}
+            <p>This order has been refunded, so there’s nothing to deliver.</p>
+        {% else %}
+            <p>We’ll bring it to you after 4pm on <strong>{{ order.delivery_night }}</strong>, and we’ll text you closer to the time. Everything arrives vacuum-sealed in insulated packaging, ready for the freezer or fridge.</p>
+
+            {% if order.shipping_address is not none %}
+                <address class="mt-3 not-italic">
+                    {{ order.shipping_address.line1|default("", true) }}{% if order.shipping_address.line2 %}, {{ order.shipping_address.line2 }}{% endif %}<br>
+                    {{ order.shipping_address.city|default("", true) }} {{ order.shipping_address.postal_code|default("", true) }}
+                </address>
+            {% endif %}
+        {% endif %}
+
+        {% if session("order-page.night") %}
+            <p class="mt-4 border-l-4 border-sage bg-mint/10 p-4 text-forest" role="status">{{ session("order-page.night") }}</p>
+        {% endif %}
+
+        {% if _night_err %}
+            <p class="mt-4 border-l-4 border-red-700 bg-red-50 p-4 text-red-900" role="alert">{{ _night_err }}</p>
+        {% endif %}
+
+        {% if has_night_choices %}
+            {% include "pages.order-details._change-night" %}
+        {% endif %}
+    {% else %}
+        <h2 id="delivery-heading" class="mb-3 font-display text-2xl font-semibold text-forest">Farm pickup</h2>
+        {% if order.is_refunded_in_full %}
+            <p>This order has been refunded, so there’s nothing to collect.</p>
+        {% else %}
+            <p>Collect it from {{ shop.location.street }}, {{ shop.location.locality }}, {{ order.pickup_times }}.{% if not can_announce_arrival %} Come up the driveway and park anywhere near the house, and one of us will be out to meet you.{% endif %}</p>
+
+            <div class="mt-4 print:hidden">
+                {% call button(href=url("/farm"), variant="outline", attrs={"target": "_blank", "rel": "noopener"}) %}
+                    Open in Google Maps
+                    {{ svg_icon("arrow-right") }}
+                {% endcall %}
+            </div>
+        {% endif %}
+    {% endif %}
+
+    {% if not order.is_refunded_in_full %}
+        <p class="mt-4 text-base print:hidden">Need to switch between pickup and delivery, or change your address? <a class="underline" href="{{ text_us_url }}">Text us</a> and we’ll sort it out.</p>
+    {% endif %}
+</section>

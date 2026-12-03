@@ -1,0 +1,15 @@
+{# A link or button styled as the site's call to action. Renders <a> when given an href. #}
+{%- macro button(href=none, variant="primary", attrs={}) -%}
+{%- set variants = {
+    "primary": "bg-forest text-cream hover:bg-sage",
+    "mint": "bg-mint text-forest hover:bg-mint-light",
+    "outline": "border border-forest/25 text-forest hover:border-sage hover:text-sage",
+    "outline-light": "border border-cream/40 text-cream hover:border-mint-light hover:text-mint-light"
+} -%}
+{%- set classes = "inline-flex min-h-12 items-center justify-center gap-2 px-6 py-3 text-center font-semibold no-underline transition-colors " ~ variants[variant] -%}
+{%- if href -%}
+<a href="{{ href }}" {{ attributes(attrs).merge(class=classes) }}>{{ caller() }}</a>
+{%- else -%}
+<button {{ attributes(attrs).merge(type="submit", class=classes ~ " cursor-pointer") }}>{{ caller() }}</button>
+{%- endif -%}
+{%- endmacro -%}

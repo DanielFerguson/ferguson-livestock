@@ -2,6 +2,9 @@ use laravel::config::Section;
 
 #[derive(Debug, Clone, Section)]
 pub struct StripeConfig {
+    #[env("STRIPE_KEY")]
+    pub key: Option<String>,
+
     #[env("STRIPE_SECRET")]
     pub secret: Option<String>,
 
@@ -35,6 +38,9 @@ pub struct TwilioConfig {
 
     #[env("TWILIO_CONFIRMATIONS_PER_DAY", default = 100)]
     pub confirmations_per_day: u32,
+
+    #[env("TWILIO_STATUS_CALLBACK_URL")]
+    pub status_callback_url: Option<String>,
 }
 
 impl TwilioConfig {
@@ -42,6 +48,18 @@ impl TwilioConfig {
         self.account_sid.as_deref().is_some_and(|s| !s.trim().is_empty())
             && self.auth_token.as_deref().is_some_and(|s| !s.trim().is_empty())
             && self.from_number.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+
+    pub fn sid(&self) -> Option<&str> {
+        self.account_sid.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    pub fn token(&self) -> Option<&str> {
+        self.auth_token.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    pub fn from(&self) -> Option<&str> {
+        self.from_number.as_deref().map(str::trim).filter(|s| !s.is_empty())
     }
 }
 
@@ -52,12 +70,24 @@ pub struct VapidConfig {
 
     #[env("VAPID_PRIVATE_KEY")]
     pub private_key: Option<String>,
+
+    #[env("VAPID_SUBJECT")]
+    pub subject: Option<String>,
 }
 
 impl VapidConfig {
     pub fn is_configured(&self) -> bool {
         self.public_key.as_deref().is_some_and(|s| !s.trim().is_empty())
             && self.private_key.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+
+    pub fn effective_subject(&self) -> String {
+        self.subject
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("mailto:{}", crate::config::shop::EMAIL))
     }
 }
 
@@ -87,6 +117,9 @@ pub struct MetaConfig {
 
     #[env("META_TEST_EVENT_CODE")]
     pub test_event_code: Option<String>,
+
+    #[env("META_GRAPH_API_VERSION", default = "v26.0")]
+    pub graph_api_version: String,
 }
 
 impl MetaConfig {
@@ -101,4 +134,32 @@ impl MetaConfig {
                 .as_deref()
                 .is_some_and(|s| !s.trim().is_empty())
     }
+
+    pub fn access_token(&self) -> Option<&str> {
+        self.conversions_api_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Section)]
+pub struct ResendConfig {
+    #[env("RESEND_API_KEY")]
+    pub api_key: Option<String>,
+}
+
+impl ResendConfig {
+    pub fn is_configured(&self) -> bool {
+        self.api_key.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Section)]
+pub struct McpConfig {
+    #[env("MCP_ENABLED", default = true)]
+    pub enabled: bool,
+
+    #[env("MCP_RATE_LIMIT", default = 120)]
+    pub rate_limit: u32,
 }

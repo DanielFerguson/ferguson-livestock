@@ -1,0 +1,42 @@
+<fieldset class="border border-forest/10 bg-white p-6 inert:opacity-50" data-delivery-section inert>
+    <legend class="float-left mb-4 w-full font-display text-2xl font-semibold text-forest">3. Delivery or pickup</legend>
+
+    <div class="clear-both grid gap-3 sm:grid-cols-2">
+        {% if drop.delivery_fee is not none %}
+            <label class="flex cursor-pointer items-start gap-3 border border-forest/15 p-4 has-checked:border-sage has-checked:bg-mint/10">
+                <input type="radio" name="deliveryMethod" value="delivery" class="mt-1 h-5 w-5 accent-sage" data-delivery-method>
+                <span>
+                    <span class="block font-semibold text-forest">Delivery, {{ drop.delivery_fee.price_formatted }}</span>
+                    <span class="block text-sm text-gray-600">{{ drop.delivery_weekdays ~ " night" if drop.delivery_weekdays is not none else "At night" }}, around the {{ shop.delivery.area_name }}.</span>
+                </span>
+            </label>
+        {% endif %}
+        <label class="flex cursor-pointer items-start gap-3 border border-forest/15 p-4 has-checked:border-sage has-checked:bg-mint/10">
+            <input type="radio" name="deliveryMethod" value="pickup" class="mt-1 h-5 w-5 accent-sage" data-delivery-method>
+            <span>
+                <span class="block font-semibold text-forest">Farm pickup, free</span>
+                <span class="block text-sm text-gray-600">{{ drop.pickup_times }}, from our farm in {{ shop.location.locality }}.</span>
+            </span>
+        </label>
+    </div>
+
+    {% if drop.delivery_fee is not none and drop.delivery_days|length > 0 %}
+        <fieldset class="mt-6" data-delivery-days-section hidden>
+            <legend class="font-semibold text-forest">Which night suits you?</legend>
+            <div class="mt-2 flex flex-wrap gap-3">
+                {% for day in drop.delivery_days %}
+                    <label class="flex cursor-pointer items-center gap-2 border border-forest/15 px-4 py-3 has-checked:border-sage has-checked:bg-mint/10">
+                        <input type="radio" name="deliveryDay" value="{{ day.value }}" class="h-5 w-5 accent-sage" data-delivery-day>
+                        {{ day.label }}
+                    </label>
+                {% endfor %}
+                {% if drop.delivery_days|length > 1 %}
+                    <label class="flex cursor-pointer items-center gap-2 border border-forest/15 px-4 py-3 has-checked:border-sage has-checked:bg-mint/10">
+                        <input type="radio" name="deliveryDay" value="either" class="h-5 w-5 accent-sage" data-delivery-day>
+                        Either night
+                    </label>
+                {% endif %}
+            </div>
+        </fieldset>
+    {% endif %}
+</fieldset>

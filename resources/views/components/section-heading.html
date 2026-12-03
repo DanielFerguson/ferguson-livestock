@@ -1,0 +1,17 @@
+{# Eyebrow label, heading and optional intro used at the top of each section. Callers set the spacing below it. #}
+{%- macro section_heading(eyebrow=none, level=2, tone="light", align="left", intro=none, size="lg", attrs={}) -%}
+{%- set tag = "h" ~ level -%}
+{%- set centered = align == "center" -%}
+{%- set dark = tone == "dark" -%}
+<div {{ attributes(attrs).merge(class=["mx-auto max-w-3xl text-center" if centered else ""]) }}>
+    {% if eyebrow %}
+        <p class="eyebrow mb-4 {{ 'text-mint-light' if dark else 'text-sage' }}">{{ eyebrow }}</p>
+    {% endif %}
+
+    <{{ tag }} class="font-display font-semibold leading-none tracking-tight {{ 'text-5xl sm:text-6xl' if size == 'page' else ('text-4xl sm:text-5xl lg:text-6xl' if size == 'lg' else 'text-3xl md:text-4xl lg:text-5xl') }} {{ 'text-cream' if dark else 'text-forest' }}">{{ caller() }}</{{ tag }}>
+
+    {% if intro %}
+        <p class="mt-5 text-lg leading-relaxed {{ 'mx-auto max-w-2xl' if centered else 'max-w-xl' }} {{ 'text-cream/80' if dark else 'text-gray-600' }}">{{ intro }}</p>
+    {% endif %}
+</div>
+{%- endmacro -%}

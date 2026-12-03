@@ -1,0 +1,48 @@
+{# Shown above the header on the homepage and the order page. The live stock script swaps the message as the drop's state changes. #}
+{%- macro announcement_bar(live_drop, on_order_page=false, waitlist_url="#waitlist") -%}
+{%- set state = live_drop.state|default("none") -%}
+{%- set opens_at_formatted = live_drop.opens_at_formatted -%}
+{%- set announced_label = live_drop.announced_label -%}
+{%- set show_announced = announced_label is not none and state in ["none", "closed"] -%}
+{%- set link = "whitespace-nowrap text-cream underline underline-offset-4 hover:text-mint-light" -%}
+{%- set countdown = "whitespace-nowrap has-[[data-drop-countdown]:empty]:hidden" -%}
+
+<div class="bg-linear-to-br from-forest to-forest-light px-6 py-3 text-center text-sm font-medium tracking-wide text-cream">
+    <p data-drop-show="live" {% if state != "live" %}hidden{% endif %}>
+        <span class="font-semibold text-mint-light">Orders are open</span>
+        {% if not on_order_page %}
+            <span aria-hidden="true">·</span>
+            <a href="{{ url('/order') }}" class="{{ link }}">Order now</a>
+        {% endif %}
+    </p>
+    <p data-drop-show="sold_out" {% if state != "sold_out" %}hidden{% endif %}>
+        <span class="font-semibold text-mint-light">Boxes have sold out</span>
+        {% if not on_order_page %}
+            <span aria-hidden="true">·</span>
+            <a href="{{ url('/order') }}" class="{{ link }}">See what’s left</a>
+        {% endif %}
+        {% if announced_label is not none %}
+            <span data-drop-announced><span aria-hidden="true">·</span> Next drop {{ announced_label }}</span>
+        {% endif %}
+    </p>
+    <p data-drop-show="scheduled" {% if state != "scheduled" %}hidden{% endif %}>
+        <span class="font-semibold text-mint-light">Next drop opens {{ opens_at_formatted|default("") }}</span>
+        <span class="{{ countdown }}"><span aria-hidden="true">·</span> in <span data-drop-countdown class="tabular-nums"></span></span>
+        <span aria-hidden="true">·</span>
+        <a href="{{ waitlist_url }}" class="{{ link }}">Join the wait list</a>
+    </p>
+    {% if announced_label is not none %}
+        <p data-drop-show="announced" {% if not show_announced %}hidden{% endif %}>
+            <span class="font-semibold text-mint-light">Next drop: {{ announced_label }}</span>
+            <span class="{{ countdown }}"><span aria-hidden="true">·</span> opens in <span data-drop-countdown class="tabular-nums"></span></span>
+            <span aria-hidden="true">·</span>
+            <a href="{{ waitlist_url }}" class="{{ link }}">Join the wait list</a>
+        </p>
+    {% endif %}
+    <p data-drop-show="closed none" {% if state in ["live", "sold_out", "scheduled"] or show_announced %}hidden{% endif %}>
+        <span class="font-semibold text-mint-light">Next drop coming soon</span>
+        <span aria-hidden="true">·</span>
+        <a href="{{ waitlist_url }}" class="{{ link }}">Join the wait list</a>
+    </p>
+</div>
+{%- endmacro -%}

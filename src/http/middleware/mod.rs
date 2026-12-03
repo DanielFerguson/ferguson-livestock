@@ -1,11 +1,14 @@
+pub mod authenticate_mcp_token;
 mod handle_inertia_requests;
-
-use laravel::http::{Next, middleware};
-use laravel::prelude::*;
+pub mod marketing_response_cache;
+pub mod prevent_indexing;
+pub mod redirect_short_domain;
+pub mod remember_ad_campaign;
+pub mod remember_meta_ad_click;
+pub mod remove_trailing_slash;
+pub mod require_admin;
+pub mod require_passkey;
+pub mod security_headers;
+pub mod validate_twilio_signature;
 
 pub use handle_inertia_requests::HandleInertiaRequests;
-
-#[middleware]
-pub async fn example_middleware(request: Request, next: Next) -> Response {
-    next.run(request).await
-}

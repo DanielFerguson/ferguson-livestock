@@ -1,4 +1,4 @@
-use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use rand::Rng;
@@ -73,6 +73,19 @@ impl McpToken {
         };
 
         Ok(token.is_usable().then_some(token))
+    }
+
+    pub async fn find_by_plain_text(plain_text: &str) -> laravel::Result<Option<Self>> {
+        Self::find_usable(plain_text).await
+    }
+
+    pub async fn touch_last_used(&mut self) -> laravel::Result<()> {
+        update!(self {
+            last_used_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+
+        Ok(())
     }
 
     pub fn is_usable(&self) -> bool {

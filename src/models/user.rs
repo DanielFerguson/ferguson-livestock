@@ -2,11 +2,14 @@ use laravel::auth::{Authenticatable, RememberToken, policy};
 use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::hash::PasswordHash;
-use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model, update};
 use laravel::time::Timestamp;
+use rand::Rng;
+use rand::distr::Alphanumeric;
+use subtle::ConstantTimeEq;
 
 use crate::config::shop::ShopConfig;
-use crate::models::{McpToken, WebauthnCredential};
+use crate::models::{McpToken, PushSubscription, WebauthnCredential};
 
 #[model]
 #[derive(Authenticatable)]
@@ -51,6 +54,78 @@ impl User {
 
         Self::query().filter(db::raw!("lower(email) = {email}")).first().await
     }
+
+    pub async fn push_subscriptions(&self) -> laravel::Result<Vec<PushSubscription>> {
+        PushSubscription::for_user(self).await
+    }
+
+    pub async fn regenerate_recovery_codes(&mut self) -> laravel::Result<Vec<String>> {
+        let codes = {
+            let mut codes = Vec::with_capacity(8);
+            let mut rng = rand::rng();
+
+            for _ in 0..8 {
+                let raw: String = (&mut rng)
+                    .sample_iter(&Alphanumeric)
+                    .take(8)
+                    .map(char::from)
+                    .collect::<String>()
+                    .to_ascii_uppercase();
+                codes.push(format!("{}-{}", &raw[..4], &raw[4..]));
+            }
+
+            codes
+        };
+
+        let serialized = serde_json::to_string(&codes)?;
+        update!(self {
+            app_authentication_recovery_codes: Some(serialized),
+        })
+        .await?;
+
+        Ok(codes)
+    }
+
+    pub async fn verify_recovery_code(&mut self, code: &str) -> laravel::Result<bool> {
+        let Some(encrypted) = &self.app_authentication_recovery_codes else {
+            return Ok(false);
+        };
+
+        let Ok(mut codes) = serde_json::from_str::<Vec<String>>(encrypted) else {
+            return Ok(false);
+        };
+
+        let normalized_input = normalize_recovery_code(code);
+        if normalized_input.is_empty() {
+            return Ok(false);
+        }
+
+        let matched_index = codes.iter().position(|stored| {
+            let normalized_stored = normalize_recovery_code(stored);
+            normalized_stored.len() == normalized_input.len()
+                && bool::from(normalized_stored.as_bytes().ct_eq(normalized_input.as_bytes()))
+        });
+
+        let Some(idx) = matched_index else {
+            return Ok(false);
+        };
+
+        codes.remove(idx);
+        let serialized = serde_json::to_string(&codes)?;
+        update!(self {
+            app_authentication_recovery_codes: Some(serialized),
+        })
+        .await?;
+
+        Ok(true)
+    }
+}
+
+fn normalize_recovery_code(code: &str) -> String {
+    code.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
 }
 
 pub struct AdminPolicy;

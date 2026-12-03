@@ -57,6 +57,22 @@ pub struct Product {
 }
 
 impl Product {
+    pub fn bundle_of(&self) -> Option<&Bundle> {
+        self.bundle.as_ref()
+    }
+
+    pub fn is_box(&self) -> bool {
+        self.product_type == ProductType::Box
+    }
+
+    pub fn is_extra(&self) -> bool {
+        self.product_type == ProductType::Extra
+    }
+
+    pub fn is_delivery(&self) -> bool {
+        self.product_type == ProductType::Delivery
+    }
+
     pub fn is_bundle(&self) -> bool {
         self.bundle.is_some()
     }

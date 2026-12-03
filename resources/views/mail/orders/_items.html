@@ -1,0 +1,32 @@
+{% call mail.table() %}
+<table>
+    <thead>
+        <tr>
+            <th align="left">Item</th>
+            <th align="center">Qty</th>
+            <th align="right">Price</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for item in line_rows %}
+        <tr>
+            <td align="left">{{ item.name }}</td>
+            <td align="center">{{ item.quantity }}</td>
+            <td align="right">{{ item.total }}</td>
+        </tr>
+        {% endfor %}
+        <tr>
+            <td align="left"><strong>Total</strong></td>
+            <td align="center"></td>
+            <td align="right"><strong>{{ formatted_total }}</strong></td>
+        </tr>
+        {% if has_refunded %}
+        <tr>
+            <td align="left">Refunded</td>
+            <td align="center"></td>
+            <td align="right">−{{ formatted_refunded }}</td>
+        </tr>
+        {% endif %}
+    </tbody>
+</table>
+{% endcall %}

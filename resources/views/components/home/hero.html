@@ -1,0 +1,93 @@
+{%- from "components.picture" import picture -%}
+{%- from "components.svg-icon" import svg_icon -%}
+{%- from "components.button" import button -%}
+{%- set _state = live_drop.state|default("none") -%}
+{%- set _announced_label = live_drop.announced_label -%}
+{%- set _show_announced = _announced_label is not none and _state in ["none", "closed"] -%}
+
+<section class="relative isolate flex items-center overflow-hidden py-16 md:py-20 lg:py-24">
+    {# Barely visible under the overlay, so it ships small and at low quality. #}
+    {{ picture(images, "hero-cattle", alt="", priority=true, attrs={"class": "absolute inset-0 -z-20 h-full w-full object-cover"}) }}
+    <div class="absolute inset-0 -z-10 bg-linear-to-br from-forest/95 via-forest-light/90 to-sage/85"></div>
+
+    <div class="mx-auto w-full max-w-6xl px-6">
+        <div class="grid items-center gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
+            <div class="text-cream">
+                <p class="mb-6 inline-flex animate-fade-in-up items-center gap-2 border border-mint/30 bg-mint/15 px-4 py-2 text-sm font-medium text-mint-light">
+                    {{ svg_icon("star", {"class": "h-4 w-4"}) }}
+                    {{ shop.brand.eyebrow }}
+                </p>
+
+                <h1 class="mb-6 max-w-3xl font-display text-5xl leading-[0.98] font-semibold tracking-tight sm:text-6xl lg:text-7xl">
+                    Raised here.<br>
+                    <em class="text-mint-light not-italic">Delivered by us.</em>
+                </h1>
+
+                <p class="mb-8 max-w-2xl animate-fade-in-up text-lg leading-relaxed text-cream/85 [animation-delay:100ms] sm:text-xl">
+                    {{ shop.brand.hero_description }}
+                </p>
+
+                <ul class="flex animate-fade-in-up flex-wrap gap-x-6 gap-y-3 text-sm font-medium text-cream/90 [animation-delay:200ms] sm:text-base">
+                    {% for point in ["Pasture-raised", "Murray Grey", "Pickup or personal delivery"] %}
+                        <li class="flex items-center gap-2">
+                            {{ svg_icon("check", {"class": "text-mint"}) }}
+                            {{ point }}
+                        </li>
+                    {% endfor %}
+                </ul>
+            </div>
+
+            <aside class="border border-cream/20 bg-cream p-6 shadow-2xl shadow-black/20 sm:p-8" aria-labelledby="hero-offer-title">
+                <p class="eyebrow mb-2 text-sage">Current availability</p>
+                <h2 id="hero-offer-title" class="mb-2 font-display text-3xl font-semibold text-forest sm:text-4xl">
+                    {% if catalogue.starting_box_price_formatted is not none %}
+                        Beef boxes from {{ catalogue.starting_box_price_formatted }}
+                    {% else %}
+                        Farm-direct beef boxes
+                    {% endif %}
+                </h2>
+                <div class="mb-6 text-gray-600" aria-live="polite">
+                    <p data-drop-show="live" {% if _state != "live" %}hidden{% endif %}>Orders are open now. Stock updates as people order.</p>
+                    <p data-drop-show="sold_out" {% if _state != "sold_out" %}hidden{% endif %}>
+                        This drop’s boxes have sold out.
+                        {% if _announced_label is not none %}
+                            <span data-drop-announced>The next drop is {{ _announced_label }}.</span>
+                        {% endif %}
+                        Join the wait list for the next one.
+                    </p>
+                    <p data-drop-show="scheduled" {% if _state != "scheduled" %}hidden{% endif %}>The next drop opens in <span data-drop-countdown></span>.</p>
+                    {% if _announced_label is not none %}
+                        <p data-drop-show="announced" {% if not _show_announced %}hidden{% endif %}>The next drop is {{ _announced_label }}. Stock and prices are still to come, so join the wait list and we’ll text you when orders open.</p>
+                    {% endif %}
+                    <p data-drop-show="closed none" {% if _state in ["live", "sold_out", "scheduled"] or _show_announced %}hidden{% endif %}>Check the current drop, or join the next one if boxes have sold out.</p>
+                </div>
+
+                <div class="mb-6 divide-y divide-forest/10 border-y border-forest/10">
+                    {% for box in catalogue.boxes %}
+                        <div class="flex items-center justify-between gap-4 py-4">
+                            <div>
+                                <p class="font-semibold text-forest">{{ box.name }}</p>
+                                <p class="text-sm text-gray-600">{{ box.best_for }}</p>
+                            </div>
+                            {% if box.price_formatted is not none %}
+                                <div class="text-right">
+                                    <p class="font-bold text-forest">{{ box.price_formatted }}</p>
+                                    {% if box.per_kg_formatted is not none %}
+                                        <p class="text-xs text-sage">{{ box.per_kg_formatted }}</p>
+                                    {% endif %}
+                                    {# Filled in by the live stock script. This page is cached, so a count printed here could be minutes old. #}
+                                    <p class="text-xs font-semibold text-forest" data-drop-stock="{{ box.slug }}"></p>
+                                </div>
+                            {% endif %}
+                        </div>
+                    {% endfor %}
+                </div>
+
+                <div class="grid gap-3">
+                    {% call button(href=url("/order")) %}View current availability{% endcall %}
+                    {% call button(href="#about", variant="outline") %}Meet Daniel &amp; Tahlia{% endcall %}
+                </div>
+            </aside>
+        </div>
+    </div>
+</section>

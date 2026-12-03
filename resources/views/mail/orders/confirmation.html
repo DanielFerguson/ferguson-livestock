@@ -1,0 +1,39 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>Thanks{% if first_name %}, {{ first_name }}{% endif %}!</h1>
+
+    {% if is_refunded_in_full %}
+        <p>Your order <strong>{{ reference }}</strong> has been refunded in full. It can take a few business days to reach your account.</p>
+    {% elif status == "fulfilled" %}
+        <p>Here’s your order <strong>{{ reference }}</strong>. Thanks again for buying from us.</p>
+    {% elif status == "processing" %}
+        <p>Your order <strong>{{ reference }}</strong> is waiting for your bank payment to clear, which usually takes a few business days. We’re holding it for you in the meantime.</p>
+    {% else %}
+        <p>Your order <strong>{{ reference }}</strong> is paid and we’re getting it ready.</p>
+    {% endif %}
+
+    {% include "mail.orders._items" %}
+
+    {% if not is_refunded_in_full %}
+        {% if delivery_method == "delivery" %}
+            <p>
+                <strong>Delivery</strong> on {{ delivery_night }}, to:<br>
+                {{ address_line1 }}{% if address_line2 %}, {{ address_line2 }}{% endif %}<br>
+                {{ address_city }} {{ address_postal_code }}
+            </p>
+            {% if status != "fulfilled" %}
+                <p>We’ll be in touch to confirm a time. Everything arrives vacuum-sealed in insulated packaging: pop it straight in the freezer or fridge.</p>
+            {% endif %}
+        {% else %}
+            <p><strong>Farm pickup</strong> from {{ locality }}, {{ pickup_times }}. Come up the driveway and park anywhere near the house, and one of us will be out to meet you.</p>
+        {% endif %}
+    {% endif %}
+
+    {{ mail.button("View your order", page_url) }}
+
+    <p>Questions? Reply to this email or call {{ shop_phone }}.</p>
+
+    <p>With gratitude,<br>Daniel &amp; Tahlia, {{ shop_name }}</p>
+{% endblock %}

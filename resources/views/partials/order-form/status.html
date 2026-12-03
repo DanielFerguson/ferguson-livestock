@@ -1,0 +1,34 @@
+{%- set _cancel_notice = session("checkout.notice") -%}
+
+<div class="space-y-3 text-lg">
+    {% if drop.early_access %}
+        <p class="border-l-4 border-sage bg-white px-4 py-3">
+            {% if drop.open %}
+                You’re ordering early through a private link. Stock updates live as people order.
+            {% else %}
+                This drop isn’t taking orders any more.
+            {% endif %}
+        </p>
+    {% else %}
+        <p data-drop-show="scheduled" {% if drop.status != "scheduled" %}hidden{% endif %}>
+            Orders open <time datetime="{{ drop.opens_at_iso }}">{{ drop.opens_at_formatted }}</time>,
+            in <span data-drop-countdown class="font-semibold tabular-nums"></span>.
+        </p>
+        <p data-drop-show="live" {% if drop.status != "live" %}hidden{% endif %}>Orders are open. Stock updates live as people order.</p>
+        <p data-drop-show="sold_out" {% if drop.status != "sold_out" %}hidden{% endif %}>
+            The boxes have sold out. <span data-drop-held>{{ drop.held }}</span> in checkout may free up, and any extras left can still be ordered.
+        </p>
+        <p data-drop-show="closed none announced" hidden>This drop has closed. Join the wait list and we’ll text you when the next one opens.</p>
+
+        <p data-drop-paused hidden role="status" class="text-base text-warm-dark">Live updates paused, reconnecting…</p>
+    {% endif %}
+
+    <div aria-live="polite" class="space-y-2 text-base">
+        {% if _cancel_notice %}
+            <p class="border-l-4 border-sage bg-white px-4 py-3">{{ _cancel_notice }}</p>
+        {% endif %}
+        <div class="space-y-2" data-order-notices></div>
+    </div>
+
+    <p role="alert" class="border-l-4 border-red-700 bg-white px-4 py-3 text-base text-red-800" data-order-problem hidden></p>
+</div>

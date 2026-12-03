@@ -1,0 +1,33 @@
+{# What the order cost. Printing shows _printed-receipt instead. #}
+<section aria-labelledby="receipt-heading" class="border-t border-gray-100 pt-6 text-base">
+    <div class="mb-3 flex items-baseline justify-between gap-4">
+        <h2 id="receipt-heading" class="font-display text-2xl font-semibold text-forest">Receipt</h2>
+        <button type="button" onclick="window.print()" class="cursor-pointer text-sm font-semibold text-forest underline print:hidden">Print or save as PDF</button>
+    </div>
+
+    <p class="mb-3">Order {{ order.reference }} · {{ order.receipt_date }} · {{ payment_label }}</p>
+
+    <table class="w-full">
+        <caption class="sr-only">What you ordered</caption>
+        <tbody>
+            {% for item in order.items %}
+                <tr>
+                    <td class="py-1 pr-4">{{ (item.quantity ~ " × ") if item.quantity > 1 else "" }}{{ item.name }}</td>
+                    <td class="py-1 text-right">{{ "Free" if item.free else item.line_total_formatted }}</td>
+                </tr>
+            {% endfor %}
+            <tr class="font-semibold text-forest">
+                <td class="pt-3 pr-4">Total</td>
+                <td class="pt-3 text-right">{{ order.total_formatted }}</td>
+            </tr>
+            {% if order.amount_refunded > 0 %}
+                <tr>
+                    <td class="py-1 pr-4">Refunded</td>
+                    <td class="py-1 text-right">−{{ order.amount_refunded_formatted }}</td>
+                </tr>
+            {% endif %}
+        </tbody>
+    </table>
+
+    <p class="mt-3 text-sm text-gray-600">{{ shop.name }} · {{ shop.location.locality }}, {{ shop.location.region }} · {{ shop.email }}</p>
+</section>

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use app::models::{
-    Bundle, DeliveryMethod, Drop, DropItem, DropStatus, McpToken, Order, OrderItem, OrderStatus, Product, ProductType,
-    SmsBroadcast, SmsDirection, SmsMessage, SmsStatus, Subscriber, User,
+    Bundle, DeliveryMethod, Drop, DropItem, DropStatus, McpToken, Notification, Order, OrderItem, OrderStatus, Product,
+    ProductType, PushSubscription, SmsBroadcast, SmsDirection, SmsMessage, SmsStatus, Subscriber, User,
 };
 use app::seeders;
 use app::services::{FakePaymentGateway, FakeSmsGateway, PaymentGateway, SmsGateway};
@@ -448,6 +448,54 @@ async fn container_swaps_payment_and_sms_gateways(app: Application) -> laravel::
 
     let resolved_payments = app.resolve::<dyn PaymentGateway>().await;
     assert!(resolved_payments.active_prices().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn m0_model_helpers_recovery_codes_push_and_notifications(_app: Application) -> laravel::Result<()> {
+    let mut admin = User::factory().admin().create().await?;
+
+    let codes = admin.regenerate_recovery_codes().await?;
+    assert_eq!(codes.len(), 8);
+    assert!(admin.verify_recovery_code(&codes[0].to_lowercase()).await?);
+    // Single-use: verifying the same code again fails.
+    assert!(!admin.verify_recovery_code(&codes[0]).await?);
+    assert!(!admin.verify_recovery_code("INVALID-CODE").await?);
+
+    let sub = PushSubscription::upsert_for_user(
+        &admin,
+        "https://web.push.apple.com/test-endpoint",
+        Some("BOr3c2"),
+        Some("auth-token"),
+        Some("aes128gcm"),
+    )
+    .await?;
+    assert!(sub.subscription_info().is_some());
+    assert_eq!(admin.push_subscriptions().await?.len(), 1);
+    assert_eq!(
+        PushSubscription::delete_for_user_by_endpoint(&admin, "https://web.push.apple.com/test-endpoint").await?,
+        1
+    );
+    assert!(admin.push_subscriptions().await?.is_empty());
+
+    let mut notification = Notification::record_for_user(
+        &admin,
+        "App\\Notifications\\DropPreflightFinished",
+        json!({ "title": "Drop ready" }),
+    )
+    .await?;
+    assert_eq!(Notification::unread_count_for_user(&admin).await?, 1);
+    notification.mark_read().await?;
+    assert_eq!(Notification::unread_count_for_user(&admin).await?, 0);
+
+    let (_token, plain) = McpToken::issue(&admin, "Test", None).await?;
+    let mut found = McpToken::find_by_plain_text(&plain)
+        .await?
+        .expect("token should resolve");
+    assert!(found.last_used_at.is_none());
+    found.touch_last_used().await?;
+    assert!(found.last_used_at.is_some());
 
     Ok(())
 }

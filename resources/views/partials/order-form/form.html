@@ -1,0 +1,22 @@
+{# Choices are made in the browser; "Continue to payment" posts JSON to /checkout. See resources/js/order-form.js. #}
+<div
+    class="space-y-8"
+    data-order-form
+    data-drop-id="{{ drop.id }}"
+    data-open="{{ 'true' if drop.open else 'false' }}"
+    data-items="{{ drop.items_js_json }}"
+    data-delivery-fee="{{ drop.delivery_fee.price if drop.delivery_fee else 0 }}"
+    data-early-access-token="{{ early_access_token|default('', true) }}"
+    data-checkout-url="{{ url('/checkout') }}"
+    data-csrf-token="{{ csrf_token() }}"
+    data-either-night="either"
+>
+    {% include "partials.order-form.status" %}
+
+    <form class="space-y-8" data-order-form-submit novalidate>
+        {% include "partials.order-form.boxes" %}
+        {% include "partials.order-form.extras" %}
+        {% include "partials.order-form.delivery" %}
+        {% include "partials.order-form.summary" %}
+    </form>
+</div>

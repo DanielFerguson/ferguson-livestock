@@ -1,0 +1,21 @@
+{# The delivery night picker. #}
+{%- from "components.button" import button -%}
+
+<form method="post" action="{{ url('/orders/' ~ order.access_token ~ '/night') }}" class="mt-5 print:hidden">
+    {{ csrf_field() }}
+
+    <fieldset>
+        <legend class="mb-2 font-semibold text-forest">Need a different night?</legend>
+
+        {% for option in night_options %}
+            <label class="flex items-center gap-3 py-1">
+                <input type="radio" name="night" value="{{ option.value }}" {% if option.selected %}checked{% endif %} class="h-5 w-5 accent-forest">
+                {{ option.label }}
+            </label>
+        {% endfor %}
+    </fieldset>
+
+    <p class="mt-2 text-sm text-gray-600">You can change it until 12pm the day before.</p>
+
+    {% call button(variant="outline", attrs={"class": "mt-4"}) %}Change night{% endcall %}
+</form>

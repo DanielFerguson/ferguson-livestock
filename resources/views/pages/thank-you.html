@@ -1,0 +1,45 @@
+{%- extends "layouts.app" -%}
+{%- from "components.confirmation-letter" import confirmation_letter -%}
+{%- from "components.button" import button -%}
+{%- from "components.svg-icon" import svg_icon -%}
+
+{%- block content -%}
+    {% set _actions %}
+        <div class="flex flex-col justify-center gap-3 sm:flex-row sm:flex-wrap">
+            {% call button(href=url("/")) %}
+                {{ svg_icon("home") }}
+                Back to the homepage
+            {% endcall %}
+            {% call button(href=share_sms_url, variant="outline") %}
+                {{ svg_icon("message") }}
+                Text a friend
+            {% endcall %}
+            {% call button(href=share_mailto_url, variant="outline") %}
+                {{ svg_icon("mail") }}
+                Email a friend
+            {% endcall %}
+            {% call button(href=share_facebook_url, variant="outline", attrs={"target": "_blank", "rel": "noopener noreferrer"}) %}
+                {{ svg_icon("facebook") }}
+                Share on Facebook
+            {% endcall %}
+        </div>
+    {% endset %}
+
+    <div class="flex min-h-[80vh] items-center justify-center bg-cream-dark px-6 py-16">
+        {% call confirmation_letter(
+            heading="Thanks for joining, " ~ (first_name|default("friend", true)) ~ "!",
+            subheading="You’re now on our wait list.",
+            shop_name=shop.name,
+            locality=shop.location.locality,
+            actions=_actions
+        ) %}
+            <p>We’re thrilled to have you join the Ferguson Livestock family. It means the world to us that you’re interested in supporting our small family farm.</p>
+            <p>Here’s what happens next: when our next beef drop is ready, we’ll send you a text message with all the details and a link to order.</p>
+            {% if confirmation_coming %}
+                <p>We’ll also send you a quick text to confirm you’re on the list. If you joined after 8pm, it’ll come just after 8am. If it never turns up, call us on <a class="underline" href="tel:{{ shop.phone.international }}">{{ shop.phone.display }}</a> and we’ll check your number.</p>
+            {% endif %}
+            <p>No spam and no weekly newsletters—just a friendly heads-up when it’s time to stock your freezer.</p>
+            <p>In the meantime, feel free to share this with friends and family who might be interested. The more, the merrier!</p>
+        {% endcall %}
+    </div>
+{%- endblock -%}

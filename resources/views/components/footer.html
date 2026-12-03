@@ -1,0 +1,51 @@
+{%- set _explore = _shop.primary_nav -%}
+{%- set _information = _shop.information_nav -%}
+{%- set _link_classes = "text-sm text-cream/80 no-underline transition-colors hover:text-mint-light" -%}
+
+<footer class="bg-forest py-14 text-cream print:hidden">
+    <div class="mx-auto max-w-6xl px-6">
+        <div class="mb-12 grid gap-10 md:grid-cols-2 lg:grid-cols-[1.4fr_0.8fr_0.8fr_1.1fr]">
+            <div>
+                <p class="mb-4 font-display text-3xl font-semibold">{{ _shop.name }}</p>
+                <p class="max-w-sm text-sm leading-relaxed text-cream/80">{{ _shop.brand.promise }}</p>
+                <p class="mt-4 text-sm text-cream/70">
+                    {{ _shop.location.locality }}, {{ _shop.location.region }} · {{ _shop.location.proximity }}
+                </p>
+            </div>
+
+            <div>
+                <h2 class="eyebrow mb-4 text-mint-light">Explore</h2>
+                <ul class="space-y-3">
+                    {% for link in _explore %}
+                        <li><a href="{{ url(link.path) }}" class="{{ _link_classes }}">{{ link.label }}</a></li>
+                    {% endfor %}
+                </ul>
+            </div>
+
+            <div>
+                <h2 class="eyebrow mb-4 text-mint-light">Information</h2>
+                <ul class="space-y-3">
+                    {% for link in _information %}
+                        <li>
+                            <a href="{{ url(link.path) }}" class="{{ _link_classes }}">{{ link.label }}</a>
+                        </li>
+                    {% endfor %}
+                </ul>
+            </div>
+
+            <div>
+                <h2 class="eyebrow mb-4 text-mint-light">Talk to the farmers</h2>
+                <div class="space-y-3 text-sm">
+                    <a href="tel:{{ _shop.phone.international }}" class="block {{ _link_classes }}">{{ _shop.phone.display }}</a>
+                    <a href="mailto:{{ _shop.email }}" class="block break-words {{ _link_classes }}">{{ _shop.email }}</a>
+                    <a href="{{ _shop.social.facebook }}" target="_blank" rel="noopener noreferrer" class="block {{ _link_classes }}">Facebook</a>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex flex-col gap-3 border-t border-cream/15 pt-7 text-sm text-cream/70 sm:flex-row sm:items-center sm:justify-between">
+            <p>&copy; {{ current_year|default(2026) }} {{ _shop.name }}. All rights reserved.</p>
+            <p>{{ _shop.brand.tagline }}</p>
+        </div>
+    </div>
+</footer>

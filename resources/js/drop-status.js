@@ -25,6 +25,7 @@ let offset = 0; // the server's clock minus this device's, in milliseconds
 let failures = 0;
 let retryAfter = 0; // milliseconds the server asked us to wait, from its Retry-After
 let timer;
+let controller = null;
 let lastState;
 let lastView;
 
@@ -53,7 +54,7 @@ const viewKey = () => `${shown()}:${announced()}`;
 const countdownLeft = () =>
     shown() === 'announced' ? Date.parse(snapshot.announced.opens_at) - serverNow() : opensIn();
 
-/** Keep in step with App\Stock\StockLabel. */
+/** Keep in step with crate::support::stock_label. */
 function stockText(item) {
     if (!item) return '';
     if (item.available < 1) return 'Sold out';
@@ -88,10 +89,16 @@ function schedule() {
 
 async function poll() {
     clearTimeout(timer);
+    if (document.hidden) return;
+    controller?.abort();
+    controller = new AbortController();
     const sent = Date.now();
 
     try {
-        const response = await fetch(url, { headers: { Accept: 'application/json' } });
+        const response = await fetch(url, {
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+        });
         if (!response.ok) {
             retryAfter = (Number(response.headers.get('Retry-After')) || 0) * 1000;
             throw new Error(`HTTP ${response.status}`);
@@ -105,7 +112,8 @@ async function poll() {
         retryAfter = 0;
         snapshot = data;
         publish();
-    } catch {
+    } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
         failures++;
         render();
     }
@@ -151,9 +159,20 @@ setInterval(() => {
     }
 }, 1000);
 
-document.addEventListener('visibilitychange', () => (document.hidden ? clearTimeout(timer) : poll()));
-window.addEventListener('online', poll);
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+        clearTimeout(timer);
+        controller?.abort();
+    } else if (url) {
+        void poll();
+    }
+});
+window.addEventListener('online', () => {
+    if (url) void poll();
+});
 // The order form asks for fresh numbers right after checkout turns someone away.
-window.addEventListener('drop-status-refresh', poll);
+window.addEventListener('drop-status-refresh', () => {
+    if (url) void poll();
+});
 
 if (url) void poll();

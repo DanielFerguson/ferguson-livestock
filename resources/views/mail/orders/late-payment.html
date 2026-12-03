@@ -1,0 +1,18 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>Paid too late: order {{ reference }}</h1>
+
+    <p><strong>{{ customer_name }}</strong> · {{ email }} · {{ phone }}</p>
+
+    <p>They paid after their checkout had timed out, and what they chose has since been bought by someone else, so there is no order for them.</p>
+
+    {% if refunded %}
+        <p><strong>We have refunded {{ formatted_total }} to their card.</strong> You don’t need to do anything, but you may want to let them know.</p>
+    {% else %}
+        <p><strong>Their payment has not been refunded.</strong> Refund it in Stripe (payment {{ payment_intent_id }}), or sort out their order by hand.</p>
+    {% endif %}
+
+    {% include "mail.orders._items" %}
+{% endblock %}

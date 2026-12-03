@@ -1,0 +1,13 @@
+{% extends "laravel::mail.message" %}
+
+{% block content %}
+    <h1>Something needs a look.</h1>
+
+    <p>The job {{ job_name }} failed for good after its retries.</p>
+
+    <p>The reason: {{ reason }}</p>
+
+    <p>This could be an order email that didn’t send or a Stripe payment that wasn’t processed. Check Stripe Events and the failed jobs.</p>
+
+    <p>You get one of these emails every 15 minutes at most, however many jobs fail.</p>
+{% endblock %}

@@ -1,0 +1,6 @@
+{%- extends "layouts.app" -%}
+{%- from "components.faq-list" import faq_list -%}
+
+{%- block content -%}
+    {{ faq_list(faqs, heading_level=1) }}
+{%- endblock -%}

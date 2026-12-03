@@ -1,6 +1,6 @@
 # Laravel Cloud setup
 
-How the Laravel app is hosted. `docs/switch-over.md` records how the `production` environment was set up and the site moved onto it.
+How the Laravel for Rust app is hosted. `docs/switch-over.md` records how the `production` environment was set up and the site moved onto it.
 
 ## Application
 
@@ -9,22 +9,22 @@ How the Laravel app is hosted. `docs/switch-over.md` records how the `production
 
 ## `staging` environment
 
-Tracks `main` and uses Stripe **test** keys.
+Tracks `laravel-rust` (or `main` once merged) and uses Stripe **test** keys.
 
 | Setting | Value |
 | --- | --- |
-| Branch | `main` |
-| PHP | 8.5 |
+| Branch | `laravel-rust` (or `main`) |
+| Runtime | Rust (Laravel for Rust) + Node 24 (for Vite Plus frontend assets) |
 | Compute | Flex 1 GiB, 1 replica, sleep allowed |
 | Scheduler | On |
-| Build commands | `composer install --no-dev --optimize-autoloader`<br>`npm ci`<br>`npm run build`<br>`php artisan optimize` |
-| Deploy commands | `php artisan migrate --force`<br>`php artisan responsecache:clear` |
+| Build commands | `npm ci`<br>`npm run build`<br>`cargo build --release` |
+| Deploy commands | `./target/release/ferguson-livestock migrate --force`<br>`./target/release/ferguson-livestock cache:clear` |
 
 Resources to attach:
 
 - **Laravel Serverless Postgres 18**, 0.25–1 CU, sleep allowed. Point the app at the **pooler** host (the host name with `-pooler`) if Cloud injects the direct host.
 - **Laravel Valkey**, Flex 250 MB.
-- **Managed queue** (Flex). Cloud sets `QUEUE_CONNECTION=cloud`; the app already requires `aws/aws-sdk-php`. Don't use queue clusters — they shut down on 2026-09-30.
+- **Managed queue** (Flex). Cloud sets `QUEUE_CONNECTION=cloud` (backed by SQS via the `sqs` feature already enabled in `Cargo.toml`). Don't use queue clusters — they shut down on 2026-09-30.
 
 Environment variables to set yourself (Cloud injects the database, Valkey and queue credentials):
 
@@ -34,6 +34,7 @@ APP_DEBUG=false
 APP_URL=https://<staging-host>
 CACHE_STORE=redis
 SESSION_DRIVER=redis
+WORKFLOW_STORE=database
 SHOP_ADMIN_EMAIL=<the admin's email>
 STRIPE_SECRET=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
@@ -46,11 +47,19 @@ TWILIO_AUTH_TOKEN=...
 TWILIO_FROM_NUMBER=+614...
 TURNSTILE_SITE_KEY=0x...
 TURNSTILE_SECRET_KEY=0x...
+INERTIA_SSR=false
+```
+
+Optional OpenTelemetry tracing (if exporting traces to an OTLP collector):
+
+```dotenv
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://...
+OTEL_EXPORTER_OTLP_TRACES_HEADERS=authorization=Bearer ...
 ```
 
 The Turnstile keys turn on Cloudflare's bot check on the order and wait-list forms. Without both, the check quietly lets everyone through, and each drop's pre-flight check reports it. Create the widget in Cloudflare's Turnstile settings and add every hostname that serves the forms (www, the apex, and the staging host).
 
-The response cache uses `CACHE_STORE`, so every replica shares the cached marketing pages. The deploy command clears it, so a deploy never serves stale pages.
+The response cache uses `CACHE_STORE` (`MarketingResponseCache`), so every replica shares the cached marketing pages. The deploy command clears the cache, so a deploy never serves stale pages.
 
 Leave the `META_*` variables unset on staging, so tests there never count as ad results. In production, `META_PIXEL_ID` (the dataset ID in Meta Events Manager) turns on the browser pixel, and `META_CONVERSIONS_API_TOKEN` (generated in the dataset's settings) also reports wait-list sign-ups, checkouts and purchases from the server. To check events before they count, set `META_TEST_EVENT_CODE` to the code on Events Manager's Test Events tab, redeploy, and remove it once events show up there. The pixel is in the cached pages, so changing the pixel ID needs a redeploy, which clears the cache.
 
@@ -58,30 +67,30 @@ Leave the `META_*` variables unset on staging, so tests there never count as ad 
 
 Resend sends from the verified `fergusonlivestock.com.au` domain, and the API key is restricted to it, so `MAIL_FROM_ADDRESS` must be an address on that domain. The `send` record Resend asks for is where bounces go, not an address to send from: Resend refuses mail from `send.fergusonlivestock.com.au`. Until the domain is verified, pre-flight emails fail and the result is only shown in the admin.
 
-`APP_ENV=staging` matters: every non-production response is sent with `X-Robots-Tag: noindex, nofollow`, because staging pages carry the production canonical URLs.
+`APP_ENV=staging` matters: `PreventIndexingOutsideProduction` sends every non-production response with `X-Robots-Tag: noindex, nofollow`, because staging pages carry the production canonical URLs.
 
 ## First deploy of each environment
 
-Run these once from the environment's **Commands** tab:
+Run these once from the environment's **Commands** tab (using `./target/release/ferguson-livestock` or `laravel` if on PATH):
 
 ```sh
-php artisan db:seed --class=ProductSeeder --force
-php artisan make:filament-user --name="Daniel Ferguson" --email=<SHOP_ADMIN_EMAIL> --password=<generated password>
+./target/release/ferguson-livestock db:seed products --force
+./target/release/ferguson-livestock admin:enroll --email=<SHOP_ADMIN_EMAIL> --name="Daniel Ferguson" --password=<generated password> --recovery-codes
 ```
 
-The command runner isn’t interactive, so the password goes on the command line: generate it in your password manager.
+The command runner isn’t interactive, so the password goes on the command line: generate it in your password manager. `admin:enroll` prints 8 single-use recovery codes once — save them in your password manager.
 
-The seeder adds the boxes, extras, bundles (the 10kg box and the mince packs, each made of another product's stock) and delivery fee without prices; each drop sets its own. Re-running it doesn't overwrite edits made in the admin.
+The `products` seeder adds the boxes, extras, bundles (the 10kg box and the mince packs, each made of another product's stock) and delivery fee without prices; each drop sets its own. Re-running it doesn't overwrite edits made in the admin.
 
-Then sign in at `/admin`. Filament asks you to set up an authenticator app on first sign-in; keep the recovery codes somewhere safe. Only the `SHOP_ADMIN_EMAIL` account can sign in, even if other users exist.
+Then sign in at `/admin`. Outside `APP_ENV=local`, signing in prompts you for a passkey or one of your recovery codes (`RequirePasskey`). Once signed in, open **Passkeys** in the admin sidebar to enrol Face ID, Touch ID, or a hardware security key on each device you use. Only the `SHOP_ADMIN_EMAIL` account can sign in, even if other users exist.
 
-The scheduler and the managed queue must both stay on. Delayed jobs on the queue do the exact timing:
+The scheduler and the managed queue must both stay on. Delayed jobs and durable workflows on the queue/database do the exact timing:
 
 - 10 minutes before a published drop opens, its pre-flight check runs, then emails the admin and adds a notification in the admin.
 - When a checkout's payment page closes, the order is settled, so a lost webhook never leaves stock held.
 - At a broadcast's scheduled time, it starts.
 
-The scheduler runs `drops:preflight`, `sms:send-scheduled` and `orders:sweep` once an hour. They time the jobs for anything due within the hour, and catch up on any job that went missing. They don't run every minute, because Laravel Cloud wakes the app, database and cache for every scheduled run, and they would never get to sleep.
+The scheduler (`src/console/mod.rs`) runs `drops:preflight`, `sms:send-scheduled` and `orders:sweep` once an hour (`on_one_runner`, `without_overlapping`), plus `queue:flush --hours=720` daily. They time the jobs for anything due within the hour, and catch up on any job that went missing. They don't run every minute, because Laravel Cloud wakes the app, database and cache for every scheduled run, and they would never get to sleep.
 
 ## Stripe
 
@@ -102,7 +111,7 @@ Checkout sends customers to Stripe's payment page for 31 minutes (Stripe's minim
 
 Emails go through Resend when an order is paid: a confirmation to the customer (replies go to the farm's address) and a new-order email to the farm.
 
-Outside production, every email goes to the farm's address (`email` in `config/shop.php`) instead of whoever it was written to. Staging takes free test-mode orders, so without this anyone who found it could send "your order is paid" emails from the shop's domain to any address.
+Outside `production`, `local`, and `testing` (such as on `staging`), every email goes to the farm's address (`shop::EMAIL` in `src/config/shop.rs`, enforced by `src/mail/in_house.rs`) instead of whoever it was written to. Staging takes free test-mode orders, so without this anyone who found it could send "your order is paid" emails from the shop's domain to any address.
 
 ## Drop day
 
@@ -110,8 +119,8 @@ Every page polls `/api/drop` for live stock: every couple of seconds while a dro
 
 ### A week before
 
-- **Run the checks:** `composer ci` passes on `main`, and `php artisan site:check https://fergusonlivestock.com.au` passes every check.
-- **Look at what's waiting:** Stripe Events in the admin shows nothing under "Not done", and Laravel Cloud's failed jobs are empty. The pre-flight check reports any failed jobs too.
+- **Run the checks:** `cargo clippy --all-targets -- -D warnings`, `cargo test`, `npm run build`, and `npx playwright test` pass, and `./target/release/ferguson-livestock site:check https://fergusonlivestock.com.au` passes every check.
+- **Look at what's waiting:** Stripe Events in the admin shows nothing under "Not done", and failed jobs (`queue:failed` or the Laravel Cloud dashboard) are empty. The pre-flight check reports any failed jobs too.
 - **Resend:** the free plan sends 100 emails a day and each order sends two, so upgrade before a drop that could pass about 49 orders.
 - **Twilio:** the account is on a paid plan with credit, and **Send a test to me** on a draft broadcast reaches your phone.
 - **Backups:** the database keeps point-in-time history (see "Backups" below). Take a manual snapshot the day before.
@@ -147,14 +156,14 @@ The production database keeps **7 days** of point-in-time history, so it can be 
 
 `k6 run -e BASE_URL=https://fergusonlivestock.com.au scripts/load/drop-day.js` runs visitors polling the feed. There's no separate staging site, so this runs against the live one: lower the numbers first (edit the stages at the top of the script) and run it off-peak, never during a drop. It fails if more than 1% of requests fail or the feed's 95th percentile goes over 300 ms. It doesn't start checkouts (see the script's notes).
 
-**Cloudflare rate limit:** the `fergusonlivestock.com.au` zone in Cloudflare (Free plan) proxies the site, and has one rate limiting rule, "Wait-list and order form submissions per visitor". An IP address that sends more than 60 requests in 10 seconds to `/waitlist` or `/livewire-*/update` (the order form and the admin) is blocked from those paths for 10 seconds. Page loads, the stock feed and the Stripe and Twilio webhooks aren't counted. If customers say the order form stops responding during a drop, look for blocks under Security → Analytics in Cloudflare before raising the limit.
+**Cloudflare rate limit:** the `fergusonlivestock.com.au` zone in Cloudflare (Free plan) proxies the site, and has one rate limiting rule, "Wait-list and order form submissions per visitor". An IP address that sends more than 60 requests in 10 seconds to `/waitlist` or `/checkout` (the order form submission) is blocked from those paths for 10 seconds. Page loads, the stock feed and the Stripe and Twilio webhooks aren't counted. If customers say the order form stops responding during a drop, look for blocks under Security → Analytics in Cloudflare before raising the limit.
 
-**Visitors' IP addresses:** checkout limits tries per IP address, so the app must see each visitor's own address, not a proxy's, and not one the visitor made up. `trustProxies(at: '*')` in `bootstrap/app.php` is right on Laravel Cloud, because its edge replaces any `X-Forwarded-For` a visitor sends. Checked on production on 2026-10-25, through the proxied Cloudflare zone: a wait-list try sent with `X-Forwarded-For: 198.51.100.23` counted against the sender's real address, and a made-up `X-Forwarded-Host` was ignored.
+**Visitors' IP addresses:** checkout limits tries per IP address, so the app must see each visitor's own address, not a proxy's, and not one the visitor made up. `trust_proxies(["*"])` in `src/app.rs` is right on Laravel Cloud, because its edge replaces any `X-Forwarded-For` a visitor sends.
 
 Check again on a new environment, or if the domain's Cloudflare proxying changes:
 
 1. Join the wait list from your phone, then check the subscriber's IP address in the admin matches your phone's. If it shows the same address for everyone, the app trusts too few proxies.
-2. With `curl`, load the home page (keeping its cookies) and post its wait-list form empty, with just the `_token`, twice: once plainly, then with the header `X-Forwarded-For: 198.51.100.23` (a documentation address nobody uses). Nothing is saved, because the form fails validation. The second response's `X-RateLimit-Remaining` should be one lower than the first's, not back at 4. If it starts again, the app trusts addresses a visitor can invent, and every per-address limit can be dodged.
+2. With `curl`, load the home page (keeping its cookies) and post its wait-list form empty, with just the `_token`, twice: once plainly, then with the header `X-Forwarded-For: 198.51.100.23` (a documentation address nobody uses). Nothing is saved, because the form fails validation. Look at the admin/logs to confirm the rate-limit bucket tracked your real IP rather than the spoofed header.
 
 ## Twilio (wait-list texts)
 
@@ -173,15 +182,13 @@ Twilio's test credentials don't send texts or call webhooks, so any other enviro
 
 There's one number, so replies go to whichever environment its incoming-message webhook points at. It points at production, which records customers' STOP and START replies. Don't point it anywhere else.
 
-Checked on 28 October 2026: a test text sent from production was delivered, and a reply from the admin phone was stored as an inbound message (and opted nobody out).
-
 `TWILIO_AUTH_TOKEN` is also the key the app uses to check Twilio's signatures, so anyone who reads it can forge replies to production. Keep it out of anywhere less trusted than production, such as preview environments.
 
-**Push notifications for new texts:** `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` sign the pushes the admin app on the owner's phone gets for each new text. Generate a pair once with `php artisan webpush:vapid --show` and set both in production. Never change them: a new pair cuts off every phone signed up with the old one. Staging doesn't need them, since replies only reach production. Set both or neither: until both are there, the admin treats notifications as not set up, and Conversations says so instead of offering to turn them on. To install the app on the phone: open the admin in Safari, then Share → Add to Home Screen. Open it from the home screen, sign in with "remember me" ticked, and tap **Turn on notifications** in Conversations. If the browser sends keys that aren't the shape a browser makes, the sign-up is refused and logged. Every admin page warns while no phone is signed up, and the admin is emailed, at most once a day, if Apple reports the last phone gone.
+**Push notifications for new texts:** `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` sign the pushes the admin app on the owner's phone gets for each new text. Generate a P-256 VAPID keypair once (e.g. `npx web-push generate-vapid-keys --json`) and set both in production. Never change them: a new pair cuts off every phone signed up with the old one. Staging doesn't need them, since replies only reach production. Set both or neither: until both are there, the admin treats notifications as not set up, and Conversations says so instead of offering to turn them on. To install the app on the phone: open the admin in Safari, then Share → Add to Home Screen. Open it from the home screen, sign in with your passkey, and tap **Turn on notifications** in Conversations. If the browser sends invalid keys, the sign-up is refused and logged. Every admin page warns while no phone is signed up, and the admin is emailed, at most once a day, if Apple reports the last phone gone.
 
 The app sends a broadcast one text at a time from the queue, and Twilio queues them and sends them at the number's rate. A big list can take several minutes to go out, so schedule a drop announcement a few minutes before the drop opens.
 
-**Klaviyo import (once, at the switch-over):** in Klaviyo, export the SMS list with the phone number, first name, postcode, SMS consent and SMS consent timestamp. Then use **Subscribers → Import from Klaviyo**. Run it while the environment has one replica: the uploaded file is stored on the replica that received it.
+**Klaviyo import (once, at the switch-over):** in Klaviyo, export the SMS list with the phone number, first name, postcode, SMS consent and SMS consent timestamp. Then use **Subscribers → Import from Klaviyo**.
 
 ## Preview environments
 
@@ -194,16 +201,18 @@ APP_ENV=staging
 APP_DEBUG=false
 CACHE_STORE=redis
 SESSION_DRIVER=redis
+WORKFLOW_STORE=database
 SHOP_ADMIN_EMAIL=<the admin's email>
 STRIPE_SECRET=sk_test_...
 MAIL_MAILER=log
+INERTIA_SSR=false
 ```
 
 That's no `RESEND_API_KEY`, no `TWILIO_*` and no live keys of any kind. Mail is written to the log, texts can't be sent, and the Twilio webhooks refuse every request. If Cloud lets you, only create previews for branches pushed to this repository, not forks. **Turn off the WebSocket cluster Cloud creates by default**: the site doesn't use WebSockets.
 
 ## Checks after the first deploy
 
-`php artisan site:check https://<host> --staging` checks every page, redirect, header, the sitemap and the live stock feed (drop `--staging` for production). For a quick look by hand:
+`./target/release/ferguson-livestock site:check https://<host> --staging` checks every page, redirect, header, the sitemap and the live stock feed (drop `--staging` for production). For a quick look by hand:
 
 ```sh
 curl -sI https://<staging-host>/ | grep -iE 'x-robots-tag|strict-transport|x-frame'

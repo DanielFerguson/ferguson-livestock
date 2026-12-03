@@ -1,0 +1,19 @@
+{%- extends "layouts.app" -%}
+{%- from "components.announcement-bar" import announcement_bar -%}
+{%- from "components.faq-list" import faq_list -%}
+
+{%- block banner -%}
+    {{ announcement_bar(live_drop) }}
+{%- endblock -%}
+
+{%- block content -%}
+    {% include "components.home.hero" %}
+    {% include "components.home.brand-proof" %}
+    {% include "components.home.meet-the-fergusons" %}
+    {% include "components.home.whats-in-the-box" %}
+    {% include "components.home.how-it-works" %}
+    {% include "components.home.why-murray-grey" %}
+    {# FAQPage markup lives only on /faq, where Google expects it. #}
+    {{ faq_list(faqs) }}
+    {% include "components.waitlist-form" %}
+{%- endblock -%}

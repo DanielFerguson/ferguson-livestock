@@ -3,6 +3,7 @@ mod conversation_state;
 mod drop;
 mod drop_item;
 mod mcp_token;
+mod notification;
 mod order;
 mod order_feedback;
 mod order_item;
@@ -20,6 +21,7 @@ pub use conversation_state::{ConversationFilter, ConversationState, Conversation
 pub use drop::{Drop, DropFactory, DropStatus, PreflightReport};
 pub use drop_item::{DropItem, DropItemFactory};
 pub use mcp_token::{McpToken, McpTokenFactory};
+pub use notification::{Notification, NotificationFactory};
 pub use order::{DeliveryMethod, MetaVisitorData, Order, OrderFactory, OrderStatus, PaymentMethod, ShippingAddress};
 pub use order_feedback::{OrderFeedback, OrderFeedbackFactory};
 pub use order_item::{OrderItem, OrderItemFactory};

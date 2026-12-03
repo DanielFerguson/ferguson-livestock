@@ -1,0 +1,24 @@
+{%- macro picture(images_map, name, alt="", sizes="", priority=false, eager=false, attrs={}) -%}
+{%- if images_map is defined and images_map is not none and name in images_map -%}
+{%- set image = images_map[name] -%}
+<picture>
+    <source type="image/avif" srcset="{{ image.avif_srcset }}" sizes="{{ sizes }}">
+    <img
+        src="{{ image.fallback }}"
+        srcset="{{ image.webp_srcset }}"
+        sizes="{{ sizes }}"
+        width="{{ image.width }}"
+        height="{{ image.height }}"
+        alt="{{ alt }}"
+        {% if priority %}
+            loading="eager" fetchpriority="high" decoding="sync"
+        {% elif eager %}
+            loading="eager" decoding="async"
+        {% else %}
+            loading="lazy" decoding="async"
+        {% endif %}
+        {{ attributes(attrs) }}
+    >
+</picture>
+{%- endif -%}
+{%- endmacro -%}

@@ -1,5 +1,7 @@
 use laravel::Application;
+use laravel::config::Config;
 use laravel::foundation::ApplicationBuilder;
+use laravel::routing::Routing;
 
 /// Create a fresh application for tests, reading `.env.testing` or `.env` with the overrides below.
 pub fn create() -> Application {
@@ -7,13 +9,26 @@ pub fn create() -> Application {
 }
 
 pub fn configure() -> ApplicationBuilder {
+    apply_test_defaults(crate::configure())
+}
+
+/// Base application builder for slice tests that register their own routes without colliding with default `routes::web`.
+pub fn configure_slice() -> ApplicationBuilder {
+    apply_test_defaults(crate::app::configure_base())
+}
+
+pub fn create_with_routing(register: impl FnOnce(&mut Routing, &Config) + 'static) -> Application {
+    configure_slice().with_routing(register).create()
+}
+
+fn apply_test_defaults(builder: ApplicationBuilder) -> ApplicationBuilder {
     let test_database_url = std::env::var("TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .ok()
         .filter(|url| !url.trim().is_empty())
         .unwrap_or_else(|| "postgres://root@127.0.0.1:5432/ferguson_livestock_testing".to_owned());
 
-    crate::configure()
+    builder
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs([
             ("APP_ENV", "testing"),

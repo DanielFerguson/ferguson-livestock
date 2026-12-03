@@ -187,6 +187,28 @@ impl SmsMessage {
 
         Ok(())
     }
+
+    pub async fn mark_sent(&mut self, sid: &str, segments: i16) -> laravel::Result<()> {
+        update!(self {
+            status: SmsStatus::Sent,
+            twilio_sid: Some(sid.to_owned()),
+            segments: Some(segments),
+            sent_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+
+        Ok(())
+    }
+
+    pub async fn mark_failed(&mut self, error_code: Option<i32>) -> laravel::Result<()> {
+        update!(self {
+            status: SmsStatus::Failed,
+            error_code,
+        })
+        .await?;
+
+        Ok(())
+    }
 }
 
 #[factory(SmsMessage)]

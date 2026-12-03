@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::config::shop::{self, ShopConfig};
 use crate::models::{Drop, OrderFeedback, OrderItem, SmsMessage};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "snake_case")]
 pub enum OrderStatus {
     Pending,
@@ -70,7 +71,8 @@ impl PaymentMethod {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryMethod {
     Delivery,
@@ -163,6 +165,11 @@ impl Hooks for Order {
 
 impl Order {
     pub const ACCESS_TOKEN_LENGTH: usize = 16;
+    pub const ACCESS_TOKEN_PATTERN: &'static str = "[A-Za-z0-9]{16}";
+
+    pub fn placed_statuses() -> &'static [OrderStatus] {
+        &OrderStatus::PLACED
+    }
 
     pub fn generate_access_token() -> String {
         rand::rng()

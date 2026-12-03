@@ -1,0 +1,16 @@
+{# Ways to reach the farm. #}
+{%- from "components.button" import button -%}
+{%- from "components.svg-icon" import svg_icon -%}
+
+<section aria-labelledby="questions-heading" class="border border-forest/5 bg-white p-8 shadow-xl">
+    <h2 id="questions-heading" class="mb-3 font-display text-2xl font-semibold text-forest">Questions?</h2>
+    <p class="mb-5">Text or call us on {{ shop.phone.display }}. It’s just the two of us, so we’ll get back to you as soon as we can.</p>
+
+    <div class="flex flex-wrap gap-3">
+        {% call button(href=text_us_url) %}
+            {{ svg_icon("message") }}
+            Text us
+        {% endcall %}
+        {% call button(href="tel:" ~ shop.phone.international, variant="outline") %}Call {{ shop.phone.display }}{% endcall %}
+    </div>
+</section>

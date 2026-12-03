@@ -1,5 +1,6 @@
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use web_push::SubscriptionInfo;
 
 use crate::models::User;
 
@@ -19,6 +20,8 @@ pub struct PushSubscription {
 }
 
 impl PushSubscription {
+    pub const ENDPOINT_MAX_LENGTH: usize = 500;
+
     pub async fn for_user(user: &User) -> laravel::Result<Vec<Self>> {
         Self::query()
             .filter(Self::subscribable_type.eq(USER_SUBSCRIBABLE_TYPE) & Self::subscribable_id.eq(user.id))
@@ -32,6 +35,48 @@ impl PushSubscription {
             .filter(Self::subscribable_type.eq(USER_SUBSCRIBABLE_TYPE) & Self::subscribable_id.eq(user.id))
             .count()
             .await
+    }
+
+    pub async fn upsert_for_user(
+        user: &User,
+        endpoint: &str,
+        public_key: Option<&str>,
+        auth_token: Option<&str>,
+        content_encoding: Option<&str>,
+    ) -> laravel::Result<Self> {
+        Self::update_or_create(
+            Self::endpoint.eq(endpoint),
+            create!(PushSubscription {
+                subscribable_type: USER_SUBSCRIBABLE_TYPE,
+                subscribable_id: user.id,
+                public_key: public_key.map(str::to_owned),
+                auth_token: auth_token.map(str::to_owned),
+                content_encoding: content_encoding.map(str::to_owned),
+                ..
+            }),
+        )
+        .await
+    }
+
+    pub async fn delete_for_user_by_endpoint(user: &User, endpoint: &str) -> laravel::Result<u64> {
+        Self::query()
+            .filter(
+                Self::subscribable_type.eq(USER_SUBSCRIBABLE_TYPE)
+                    & Self::subscribable_id.eq(user.id)
+                    & Self::endpoint.eq(endpoint),
+            )
+            .delete()
+            .await
+    }
+
+    pub async fn delete_by_endpoint(endpoint: &str) -> laravel::Result<u64> {
+        Self::query().filter(Self::endpoint.eq(endpoint)).delete().await
+    }
+
+    pub fn subscription_info(&self) -> Option<SubscriptionInfo> {
+        let p256dh = self.public_key.as_deref()?;
+        let auth = self.auth_token.as_deref()?;
+        Some(SubscriptionInfo::new(self.endpoint.as_str(), p256dh, auth))
     }
 }
 

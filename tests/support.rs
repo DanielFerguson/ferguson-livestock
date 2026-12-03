@@ -1,16 +1,24 @@
 use std::path::Path;
 
-use app::models::ProductType;
+use app::models::{Drop, DropItem, Order, OrderItem, OrderStatus, Product, ProductType, Subscriber};
 use app::services::{CheckoutSession, CheckoutSessionStatus, Price, PriceCheck, StripeWebhookEvents, WebhookEndpoint};
 use app::support::ad_campaign::AdCampaign;
 use app::support::australian_mobile;
 use app::support::catalogue::{
     Catalogue, CatalogueBox, CatalogueEntry, escape_markdown_text, faqs_for, spreadsheet_cell_safe,
 };
+use app::support::customer_orders::CustomerOrders;
+use app::support::delivery_run::DeliveryRun;
+use app::support::drop_revenue::DropRevenue;
+use app::support::meta::{MetaAdResults, MetaConversions, MetaEvents, MetaVisitor};
 use app::support::money;
 use app::support::responsive_images::ResponsiveImages;
 use app::support::sms_text::{OptInKeywords, OptOutKeywords, QuietHours, SmsText, TwilioErrors};
 use app::support::stock_label;
+use app::support::structured_data::StructuredData;
+use app::support::turnstile::Turnstile;
+use laravel::http::client;
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 
@@ -344,4 +352,139 @@ fn faqs_format_catalogue_box_prices_and_delivery_fee() {
     assert!(faqs[1].answer.contains("5kg beef boxes are $160 ($32/kg)"));
     assert!(faqs[1].answer.contains("10kg beef boxes are $300 ($30/kg)"));
     assert!(faqs[4].answer.contains("Delivery is $10 per order."));
+}
+
+#[laravel::test]
+async fn delivery_run_drop_revenue_and_customer_orders_aggregate_correctly(_app: Application) -> laravel::Result<()> {
+    let drop = Drop::factory().live().create().await?;
+    let box_product = Product::factory().beef_box(5).create().await?;
+    let delivery_product = Product::factory().delivery().create().await?;
+
+    let box_item = DropItem::factory()
+        .for_(DropItem::drop, &drop)
+        .for_(DropItem::product, &box_product)
+        .state(|d, _| d.price(16_000))
+        .create()
+        .await?;
+    let delivery_item = DropItem::factory()
+        .for_(DropItem::drop, &drop)
+        .for_(DropItem::product, &delivery_product)
+        .without_stock()
+        .state(|d, _| d.price(1_500))
+        .create()
+        .await?;
+
+    // Order 1: Paid delivery with same phone as Order 2.
+    let order1 = Order::factory()
+        .for_(Order::drop, &drop)
+        .paid()
+        .delivery(Some("2026-12-12".parse()?))
+        .state(|o, _| {
+            o.customer_name(Some("=Sam O’Brien".to_owned()))
+                .phone(Some("+61412345678".to_owned()))
+                .total(17_500_i32)
+        })
+        .create()
+        .await?;
+    create!(OrderItem {
+        order: &order1,
+        drop_item: &box_item,
+        product: &box_product,
+        quantity: 1,
+        unit_price: 16_000,
+    })
+    .await?;
+    create!(OrderItem {
+        order: &order1,
+        drop_item: &delivery_item,
+        product: &delivery_product,
+        quantity: 1,
+        unit_price: 1_500,
+    })
+    .await?;
+
+    // Order 2: Cash owed pickup matching Order 1 by phone (written in local 04 format).
+    let order2 = Order::factory()
+        .for_(Order::drop, &drop)
+        .cash_owed()
+        .state(|o, _| {
+            o.customer_name(Some("Sam O'Brien".to_owned()))
+                .phone(Some("0412 345 678".to_owned()))
+                .total(16_000_i32)
+        })
+        .create()
+        .await?;
+    create!(OrderItem {
+        order: &order2,
+        drop_item: &box_item,
+        product: &box_product,
+        quantity: 1,
+        unit_price: 16_000,
+    })
+    .await?;
+
+    // Order 3: Pending at checkout.
+    let _pending = Order::factory()
+        .for_(Order::drop, &drop)
+        .state(|o, _| o.status(OrderStatus::Pending).total(16_000_i32))
+        .create()
+        .await?;
+
+    let revenue = DropRevenue::for_drop(&drop).await?;
+    assert_eq!(revenue.orders, 2);
+    assert_eq!(revenue.beef, 32_000);
+    assert_eq!(revenue.delivery_fees, 1_500);
+    assert_eq!(revenue.revenue, 33_500);
+    assert_eq!(revenue.cash_owed, 16_000);
+    assert_eq!(revenue.cash_orders, 1);
+    assert_eq!(revenue.at_checkout, 16_000);
+    assert_eq!(revenue.orders_at_checkout, 1);
+
+    let run = DeliveryRun::for_drop(&drop).await?;
+    assert_eq!(run.deliveries.len(), 1);
+    assert_eq!(run.pickups.len(), 1);
+    let csv = run.to_csv()?;
+    assert!(csv.contains("'=Sam O’Brien"));
+    assert!(csv.contains("0412 345 678"));
+    assert!(csv.contains("$160"));
+
+    let grouped = CustomerOrders::on_drop(drop.id).await?;
+    let sam_orders = grouped.of(&order1);
+    assert_eq!(sam_orders.len(), 2);
+    assert_eq!(sam_orders[0].id, order1.id);
+    assert_eq!(sam_orders[1].id, order2.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn meta_turnstile_and_structured_data_helpers_work(_app: Application) -> laravel::Result<()> {
+    let sub = Subscriber::factory().create().await?;
+    let visitor = MetaVisitor {
+        ip: Some("203.0.113.5".to_owned()),
+        user_agent: Some("TestAgent/1.0".to_owned()),
+        fbp: Some("fb.1.123.456".to_owned()),
+        fbc: None,
+    };
+
+    let lead = MetaEvents::lead(&sub, &visitor, "lead-1", "https://fergusonlivestock.com.au/thank-you");
+    assert_eq!(lead["event_name"], "Lead");
+    assert!(lead["user_data"]["ph"].as_str().is_some_and(|s| s.len() == 64));
+
+    let drop = Drop::factory().live().create().await?;
+    let ad_summary = MetaAdResults::for_drop(&drop).await?;
+    assert_eq!(ad_summary.orders, 0);
+
+    let http = client::fake().with("graph.facebook.com/*", json!({ "events_received": 1 }));
+    MetaConversions::send(&lead).await?;
+    http.assert_sent_count(1);
+
+    // Turnstile is disabled when keys are blank, so passes returns true without hitting network.
+    assert!(!Turnstile::is_enabled());
+    assert!(Turnstile::passes(None, None).await);
+
+    let home_ld = StructuredData::home("Home", "Murray Grey beef");
+    assert_eq!(home_ld["@graph"][0]["@type"], "LocalBusiness");
+
+    Ok(())
 }

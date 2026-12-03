@@ -1,0 +1,130 @@
+@import 'tailwindcss' source(none);
+
+@source '../views/admin.html';
+@source '../js';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Self-hosted font stacks come from the fonts option in vite.config.ts. */
+@theme inline {
+    --font-sans: var(--font-source-sans), ui-sans-serif, system-ui, sans-serif;
+    --font-display: var(--font-cormorant), Georgia, serif;
+
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-destructive: var(--destructive);
+    --color-destructive-foreground: var(--destructive-foreground);
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-ring: var(--ring);
+    --color-sidebar: var(--sidebar);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-border: var(--sidebar-border);
+    --radius-sm: calc(var(--radius) - 4px);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) + 4px);
+}
+
+:root {
+    --radius: 0.625rem;
+    /* Ferguson Livestock warm neutral & sage palette */
+    --background: oklch(0.985 0.004 100);
+    --foreground: oklch(0.205 0.018 145);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.205 0.018 145);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.205 0.018 145);
+    --primary: oklch(0.475 0.068 142);
+    --primary-foreground: oklch(0.985 0.004 100);
+    --secondary: oklch(0.955 0.008 135);
+    --secondary-foreground: oklch(0.24 0.025 145);
+    --muted: oklch(0.955 0.006 125);
+    --muted-foreground: oklch(0.48 0.015 145);
+    --accent: oklch(0.94 0.014 140);
+    --accent-foreground: oklch(0.24 0.025 145);
+    --destructive: oklch(0.55 0.21 27);
+    --destructive-foreground: oklch(0.99 0 0);
+    --border: oklch(0.895 0.008 130);
+    --input: oklch(0.88 0.008 130);
+    --ring: oklch(0.475 0.068 142);
+    --sidebar: oklch(0.972 0.006 115);
+    --sidebar-foreground: oklch(0.22 0.018 145);
+    --sidebar-primary: oklch(0.475 0.068 142);
+    --sidebar-primary-foreground: oklch(0.985 0.004 100);
+    --sidebar-accent: oklch(0.935 0.016 142);
+    --sidebar-accent-foreground: oklch(0.24 0.025 145);
+    --sidebar-border: oklch(0.9 0.008 130);
+}
+
+.dark {
+    --background: oklch(0.16 0.012 145);
+    --foreground: oklch(0.96 0.005 110);
+    --card: oklch(0.2 0.014 145);
+    --card-foreground: oklch(0.96 0.005 110);
+    --popover: oklch(0.2 0.014 145);
+    --popover-foreground: oklch(0.96 0.005 110);
+    --primary: oklch(0.58 0.08 142);
+    --primary-foreground: oklch(0.14 0.018 145);
+    --secondary: oklch(0.25 0.015 145);
+    --secondary-foreground: oklch(0.95 0.005 110);
+    --muted: oklch(0.24 0.014 145);
+    --muted-foreground: oklch(0.71 0.014 140);
+    --accent: oklch(0.27 0.02 145);
+    --accent-foreground: oklch(0.96 0.005 110);
+    --destructive: oklch(0.62 0.2 25);
+    --destructive-foreground: oklch(0.98 0 0);
+    --border: oklch(0.29 0.014 145);
+    --input: oklch(0.31 0.014 145);
+    --ring: oklch(0.58 0.08 142);
+    --sidebar: oklch(0.18 0.014 145);
+    --sidebar-foreground: oklch(0.94 0.006 110);
+    --sidebar-primary: oklch(0.58 0.08 142);
+    --sidebar-primary-foreground: oklch(0.14 0.018 145);
+    --sidebar-accent: oklch(0.25 0.022 145);
+    --sidebar-accent-foreground: oklch(0.96 0.005 110);
+    --sidebar-border: oklch(0.28 0.014 145);
+}
+
+@layer base {
+    * {
+        border-color: var(--border);
+    }
+
+    body {
+        font-family: var(--font-sans);
+    }
+
+    h1,
+    .font-display {
+        font-family: var(--font-display);
+        font-weight: 600;
+    }
+}
+
+@media print {
+    .no-print {
+        display: none !important;
+    }
+
+    body {
+        background: white !important;
+        color: black !important;
+    }
+}

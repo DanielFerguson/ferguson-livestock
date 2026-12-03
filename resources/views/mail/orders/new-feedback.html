@@ -1,0 +1,13 @@
+{% extends "laravel::mail.message" %}
+
+{% block content %}
+    <h1>{{ stars }} for {{ reference }}</h1>
+
+    <p><strong>{{ customer_name }}</strong> {% if edited %}changed their feedback{% else %}left feedback{% endif %} on their order page.</p>
+
+    {% if comment %}
+        <p>{{ comment }}</p>
+    {% else %}
+        <p>No comment, just the stars.</p>
+    {% endif %}
+{% endblock %}

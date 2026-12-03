@@ -1,5 +1,6 @@
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use webauthn_rs::prelude::Passkey;
 
 use crate::models::User;
 
@@ -17,6 +18,12 @@ pub struct WebauthnCredential {
 
     #[belongs_to]
     pub user: BelongsTo<User>,
+}
+
+impl WebauthnCredential {
+    pub fn passkey(&self) -> serde_json::Result<Passkey> {
+        serde_json::from_value(self.passkey_json.clone())
+    }
 }
 
 #[factory(WebauthnCredential)]

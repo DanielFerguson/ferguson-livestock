@@ -90,6 +90,9 @@ pub struct ShopConfig {
     #[env("SHOP_ADMIN_EMAIL")]
     pub admin_email: Option<String>,
 
+    #[env("SHOP_ADMIN_PASSWORD")]
+    pub admin_password: Option<String>,
+
     #[env("SHOP_ADMIN_PHONE")]
     pub admin_phone: Option<String>,
 
@@ -124,5 +127,13 @@ impl ShopConfig {
             .as_deref()
             .filter(|e| !e.trim().is_empty())
             .is_some_and(|admin| admin.eq_ignore_ascii_case(email.trim()))
+    }
+
+    pub fn email(&self) -> &'static str {
+        EMAIL
+    }
+
+    pub fn timezone(&self) -> &'static str {
+        TIMEZONE
     }
 }

@@ -60,6 +60,10 @@ impl Subscriber {
         Ok(())
     }
 
+    pub async fn opt_in(&mut self) -> laravel::Result<()> {
+        self.opt_back_in().await
+    }
+
     pub async fn opt_back_in(&mut self) -> laravel::Result<()> {
         if self.is_subscribed() {
             return Ok(());

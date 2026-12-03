@@ -180,6 +180,17 @@ impl Drop {
         }
     }
 
+    pub fn delivery_day_choices(&self) -> Vec<(String, String)> {
+        self.delivery_days
+            .0
+            .iter()
+            .filter_map(|day| {
+                let date = day.parse::<Date>().ok()?;
+                Some((day.clone(), date.format("%A %-d %B")))
+            })
+            .collect()
+    }
+
     pub fn announced_label(&self) -> String {
         self.opens_at
             .in_tz(shop::TIMEZONE)

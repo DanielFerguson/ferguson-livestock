@@ -1,0 +1,17 @@
+{%- extends "layouts.app" -%}
+{%- from "components.error-page" import error_page -%}
+{%- block title %}Too Many Tries | Ferguson Livestock{% endblock -%}
+{%- block og_title %}Too Many Tries | Ferguson Livestock{% endblock -%}
+{%- block twitter_title %}Too Many Tries | Ferguson Livestock{% endblock -%}
+{%- block description %}Too many tries in a short time.{% endblock -%}
+{%- block og_description %}Too many tries in a short time.{% endblock -%}
+{%- block twitter_description %}Too many tries in a short time.{% endblock -%}
+{%- block robots %}noindex, follow{% endblock -%}
+{%- block tracking %}<meta name="referrer" content="strict-origin">{% endblock -%}
+{%- block content -%}
+    {{ error_page(
+        "429 · Easy now",
+        "Slow down a moment.",
+        "That was a lot of tries in a short time. Please wait a minute and try again. If you keep seeing this, call Daniel and Tahlia and we’ll sort it out."
+    ) }}
+{%- endblock -%}

@@ -1,0 +1,16 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>New order {{ reference }}</h1>
+
+    <p><strong>{{ customer_name }}</strong> · {{ email }} · {{ phone }}</p>
+
+    {% include "mail.orders._items" %}
+
+    {% if delivery_method == "delivery" %}
+        <p><strong>Delivery</strong> on {{ delivery_day_label }} to {{ address_line1 }}{% if address_line2 %}, {{ address_line2 }}{% endif %}, {{ address_city }} {{ address_postal_code }}</p>
+    {% else %}
+        <p><strong>Farm pickup</strong></p>
+    {% endif %}
+{% endblock %}

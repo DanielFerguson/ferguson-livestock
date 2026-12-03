@@ -1,0 +1,22 @@
+{# Sends the order confirmation again, to the address on the order only. #}
+{%- from "components.button" import button -%}
+{%- from "components.svg-icon" import svg_icon -%}
+
+{% if order.has_email %}
+    <section id="email" aria-labelledby="email-heading" class="border border-forest/5 bg-white p-8 shadow-xl">
+        <h2 id="email-heading" class="mb-3 font-display text-2xl font-semibold text-forest">Email me my order</h2>
+        <p class="mb-5">We’ll send your order and receipt to {{ order.email_hint }}, the address you gave at checkout.</p>
+
+        {% if session("order-page.email") %}
+            <p class="mb-5 border-l-4 border-sage bg-mint/10 p-4 text-forest" role="status">{{ session("order-page.email") }}</p>
+        {% endif %}
+
+        <form method="post" action="{{ url('/orders/' ~ order.access_token ~ '/email') }}">
+            {{ csrf_field() }}
+            {% call button(variant="outline") %}
+                {{ svg_icon("mail") }}
+                Email it to me
+            {% endcall %}
+        </form>
+    </section>
+{% endif %}

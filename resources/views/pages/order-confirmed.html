@@ -1,0 +1,61 @@
+{# No Meta pixel: this page's address holds the Stripe session that shows the order, so it stays away from Meta.
+   The purchase is reported from the server once Stripe confirms it. #}
+{%- extends "layouts.app" -%}
+{%- from "components.confirmation-letter" import confirmation_letter -%}
+{%- from "components.button" import button -%}
+{%- from "components.svg-icon" import svg_icon -%}
+
+{%- block content -%}
+    {% set _actions %}
+        <div class="flex justify-center">
+            {% call button(href=url("/")) %}
+                {{ svg_icon("home") }}
+                Back to the homepage
+            {% endcall %}
+        </div>
+    {% endset %}
+
+    <div class="flex min-h-[80vh] items-center justify-center bg-cream-dark px-6 py-16">
+        {% call confirmation_letter(
+            heading=heading,
+            subheading=subheading,
+            shop_name=shop.name,
+            locality=shop.location.locality,
+            actions=_actions
+        ) %}
+            {% if order.is_pending %}
+                <p>We’re just confirming your payment with Stripe. You’ll get an email as soon as it’s through, so there’s no need to pay again.</p>
+            {% elif order.is_processing %}
+                <p>Your bank payment usually takes a few business days to clear. We’re holding your order in the meantime and will email you once it’s through.</p>
+            {% else %}
+                <p>Thank you for supporting our small family farm! Your order is paid and we’re getting everything ready for you.{% if order.email %} A confirmation is on its way to {{ order.email }}.{% endif %}</p>
+            {% endif %}
+
+            <div class="border-y border-gray-100 py-6 text-base">
+                <p class="mb-3 font-semibold text-forest">Order {{ order.reference }}</p>
+                <table class="w-full">
+                    <tbody>
+                        {% for item in order.items %}
+                            <tr>
+                                <td class="py-1 pr-4">{{ (item.quantity ~ " × ") if item.quantity > 1 else "" }}{{ item.name }}</td>
+                                <td class="py-1 text-right">{{ item.line_total_formatted }}</td>
+                            </tr>
+                        {% endfor %}
+                        <tr class="font-semibold text-forest">
+                            <td class="pt-3 pr-4">Total</td>
+                            <td class="pt-3 text-right">{{ order.total_formatted }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            {% if order.is_delivery %}
+                <p>Your beef is cut and vacuum-sealed fresh at a licensed facility in Colac, and we’ll deliver it on {{ order.delivery_night }}. We’ll be in touch to confirm a time. Everything arrives in insulated packaging, ready to go straight in the freezer or fridge.</p>
+            {% else %}
+                <p>Your beef is cut and vacuum-sealed fresh at a licensed facility in Colac, ready for you to collect from our farm in {{ shop.location.locality }}, {{ order.pickup_times }}.</p>
+            {% endif %}
+
+            <p>If you have any questions in the meantime, reply to your confirmation email or call us on <a class="underline" href="tel:{{ shop.phone.international }}">{{ shop.phone.display }}</a>.</p>
+        {% endcall %}
+    </div>
+{%- endblock -%}

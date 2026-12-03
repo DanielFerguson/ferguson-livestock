@@ -1,0 +1,79 @@
+{# The receipt as it prints or saves as a PDF, in the plain style of Stripe's: the rest of the page hides when printing. #}
+<div class="hidden text-[13px] leading-normal text-gray-600 print:block">
+    <style>
+        @page { margin: 0; }
+        @media print { body { background: #fff; } }
+    </style>
+
+    <div class="mx-auto max-w-lg px-10 py-14">
+        <p class="font-display text-2xl font-semibold text-forest">{{ shop.name }}</p>
+
+        <p class="mt-10 text-gray-500">Receipt from {{ shop.name }}</p>
+        <p class="mt-1 text-3xl font-semibold text-gray-900">{{ order.total_formatted }}</p>
+        <p class="mt-1 text-gray-500">{{ order.printed_status }}</p>
+
+        <dl class="mt-8 grid grid-cols-3 gap-6">
+            <div>
+                <dt class="text-[11px] font-semibold tracking-wide text-gray-500 uppercase">Receipt number</dt>
+                <dd class="mt-1 text-gray-900">{{ order.reference }}</dd>
+            </div>
+            <div>
+                <dt class="text-[11px] font-semibold tracking-wide text-gray-500 uppercase">{{ "Date paid" if order.is_paid_for_receipt else "Date ordered" }}</dt>
+                <dd class="mt-1 text-gray-900">{{ order.printed_date }}</dd>
+            </div>
+            <div>
+                <dt class="text-[11px] font-semibold tracking-wide text-gray-500 uppercase">Payment method</dt>
+                <dd class="mt-1 text-gray-900">{{ "Cash" if order.is_cash_method else "Online" }}</dd>
+            </div>
+        </dl>
+
+        <h2 class="mt-8 text-[11px] font-semibold tracking-wide text-gray-500 uppercase">Summary</h2>
+        <div class="mt-2 rounded-md bg-gray-50 px-5 py-2" style="-webkit-print-color-adjust: exact; print-color-adjust: exact;">
+            <table class="w-full">
+                <tbody>
+                    {% for item in order.items %}
+                        <tr class="border-b border-gray-200">
+                            <td class="py-3 pr-4 align-top">
+                                <span class="text-gray-900">{{ item.name }}</span>
+                                {% if item.quantity > 1 %}
+                                    <span class="block text-gray-500">Qty {{ item.quantity }}{{ "" if item.free else " × " ~ item.unit_price_formatted }}</span>
+                                {% endif %}
+                            </td>
+                            <td class="py-3 text-right align-top text-gray-900">{{ "Free" if item.free else item.line_total_formatted }}</td>
+                        </tr>
+                    {% endfor %}
+                    <tr>
+                        <td class="pt-3 pr-4 font-semibold text-gray-900">Total</td>
+                        <td class="pt-3 text-right font-semibold text-gray-900">{{ order.total_formatted }}</td>
+                    </tr>
+                    {% if order.is_paid_for_receipt %}
+                        <tr>
+                            <td class="pt-1 pr-4">Amount paid</td>
+                            <td class="pt-1 text-right">{{ order.total_formatted }}</td>
+                        </tr>
+                    {% endif %}
+                    {% if order.amount_refunded > 0 %}
+                        <tr>
+                            <td class="pt-1 pr-4">Refunded</td>
+                            <td class="pt-1 text-right">−{{ order.amount_refunded_formatted }}</td>
+                        </tr>
+                    {% endif %}
+                    <tr><td class="pb-2" colspan="2"></td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <p class="mt-6">
+            {% if order.is_delivery %}
+                Delivery{{ " to " ~ order.address_single_line if order.address_single_line else "" }}.
+            {% else %}
+                Farm pickup at {{ shop.location.street }}, {{ shop.location.locality }}.
+            {% endif %}
+        </p>
+
+        <div class="mt-10 border-t border-gray-200 pt-6 text-gray-500">
+            <p>Questions? Email {{ shop.email }} or text {{ shop.phone.display }}.</p>
+            <p class="mt-1">{{ shop.name }} · {{ shop.location.street }}, {{ shop.location.locality }} {{ shop.location.region }} {{ shop.location.postal_code }}</p>
+        </div>
+    </div>
+</div>

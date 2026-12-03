@@ -1,0 +1,66 @@
+{# The order form while a drop is open or coming up; the wait list between drops. #}
+{%- extends "layouts.app" -%}
+{%- from "components.announcement-bar" import announcement_bar -%}
+{%- from "components.section-heading" import section_heading -%}
+{%- set _banner_drop = live_drop if live_drop is defined and live_drop is not none else {
+    "state": drop.status if drop else "none",
+    "opens_at_formatted": drop.opens_at_formatted if drop else none,
+    "announced_label": announced_label
+} -%}
+
+{%- block banner -%}
+    {# Not on an early-access link: the people ordering through it would be told orders haven't opened. #}
+    {% if not is_early_access %}
+        {# The wait list form is only on this page between drops. #}
+        {{ announcement_bar(_banner_drop, on_order_page=true, waitlist_url=url("/#waitlist") if drop else "#waitlist") }}
+    {% endif %}
+{%- endblock -%}
+
+{%- block content -%}
+    {% if drop is not none %}
+        <section class="bg-cream-dark py-12 lg:py-16">
+            <div class="mx-auto max-w-4xl px-6">
+                {% call section_heading(
+                    eyebrow="Early access" if is_early_access else "Ordering",
+                    level=1,
+                    size="page",
+                    attrs={"class": "mb-8"}
+                ) %}
+                    {{ drop.name }}
+                {% endcall %}
+
+                {% include "partials.order-form.form" %}
+            </div>
+        </section>
+    {% else %}
+        <section class="bg-forest py-16 text-cream lg:py-24">
+            <div class="mx-auto max-w-4xl px-6 text-center">
+                {% if announced_label is not none %}
+                    {% call section_heading(
+                        eyebrow="Ordering",
+                        level=1,
+                        size="page",
+                        tone="dark",
+                        align="center",
+                        intro="We’re still finalising what’s in it. Join the wait list below and we’ll text you as soon as orders open."
+                    ) %}
+                        The next drop is {{ announced_label }}.
+                    {% endcall %}
+                {% else %}
+                    {% call section_heading(
+                        eyebrow="Ordering",
+                        level=1,
+                        size="page",
+                        tone="dark",
+                        align="center",
+                        intro="Ordering moves to this page when the next drop opens. Join the wait list below and we’ll text you as soon as it does."
+                    ) %}
+                        The next drop is being prepared.
+                    {% endcall %}
+                {% endif %}
+            </div>
+        </section>
+
+        {% include "components.waitlist-form" %}
+    {% endif %}
+{%- endblock -%}

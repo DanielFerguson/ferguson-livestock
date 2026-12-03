@@ -1,0 +1,7 @@
+{# The customer's other orders their order text covered, by reference only. #}
+{% if also_in_text_summary is not none %}
+    <section aria-labelledby="also-heading" class="border-t border-gray-100 pt-6 text-base print:hidden">
+        <h2 id="also-heading" class="mb-3 font-display text-2xl font-semibold text-forest">Your other orders</h2>
+        <p>Our text was about {{ also_in_text_summary }} too. Each has its own page, linked from its confirmation email.</p>
+    </section>
+{% endif %}

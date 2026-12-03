@@ -1,0 +1,15 @@
+{# Meta's pixel, as Meta gives it. The same for every visitor, so it can sit in cached pages. #}
+{%- macro meta_pixel(pixel_id, events=[]) -%}
+<script>
+    !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+    n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+    n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+    t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+    document,'script','https://connect.facebook.net/en_US/fbevents.js');
+    fbq('init', {{ pixel_id|string|js }});
+    fbq('track', 'PageView');
+    {%- for ev in events %}
+        fbq('track', {{ ev[0]|js }}, {{ ev[1]|js }}{% if ev[2] is not none %}, {{ {"eventID": ev[2]}|js }}{% endif %});
+    {%- endfor %}
+</script>
+{%- endmacro -%}

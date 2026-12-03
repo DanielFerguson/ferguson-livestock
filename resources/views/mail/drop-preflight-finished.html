@@ -1,0 +1,23 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>{% if passed %}All set.{% else %}Some things need fixing.{% endif %}</h1>
+
+    <p>{{ drop_name }} opens at {{ opens_label }}.</p>
+
+    {% if passed %}
+        <p>Every price, the stock, the delivery fee and delivery days, and the Stripe webhook all check out.</p>
+    {% else %}
+        <p>The pre-flight check found:</p>
+        <ul>
+            {% for problem in problems %}
+                <li>{{ problem }}</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+
+    <p>Reminder: raise the minimum number of app replicas before the drop opens.</p>
+
+    {{ mail.button("Open the drop", drop_url) }}
+{% endblock %}

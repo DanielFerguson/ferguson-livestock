@@ -1,0 +1,14 @@
+{# Error page body macro. Keeps Meta's pixel off in the callers. #}
+{%- from "components.button" import button -%}
+{%- macro error_page(eyebrow, heading, message) -%}
+    <div class="bg-cream px-6 py-24 text-center lg:py-36">
+        <p class="eyebrow mb-4 text-sage">{{ eyebrow }}</p>
+        <h1 class="mx-auto max-w-2xl font-display text-5xl font-semibold text-forest md:text-7xl">{{ heading }}</h1>
+        <p class="mx-auto mt-6 max-w-xl text-lg leading-8 text-gray-700">{{ message }}</p>
+        <div class="mt-9 flex flex-col justify-center gap-3 sm:flex-row">
+            {% call button(href=url("/"), attrs={"class": "px-7"}) %}Back home{% endcall %}
+            {% call button(href=url("/order"), variant="outline", attrs={"class": "px-7"}) %}Shop the current drop{% endcall %}
+            {% call button(href=url("/contact"), variant="outline", attrs={"class": "px-7"}) %}Contact us{% endcall %}
+        </div>
+    </div>
+{%- endmacro -%}

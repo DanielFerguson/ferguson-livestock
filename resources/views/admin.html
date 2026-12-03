@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="theme-color" content="#1a2e1a" />
+        <meta name="apple-mobile-web-app-title" content="Ferguson Livestock" />
+        <link rel="manifest" href="/admin.webmanifest" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+        <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+        <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+
+        {{ font_tags|default("", true)|safe }}
+        {{ vite_react_refresh() }}
+        {{ vite("resources/css/admin.css", "resources/js/app.tsx", "resources/js/pages/" ~ page.component ~ ".tsx") }}
+        {{ inertia_head }}
+    </head>
+    <body class="bg-background text-foreground antialiased">
+        {{ inertia }}
+    </body>
+</html>

@@ -1,0 +1,9 @@
+{% extends "laravel::mail.message" %}
+
+{% block content %}
+    <h1>{{ reference }} moved to {{ new_night }}</h1>
+
+    <p><strong>{{ customer_name }}</strong> moved their delivery from {{ previous_night }} to <strong>{{ new_night }}</strong> on their order page.</p>
+
+    <p>If you’ve already planned that run, check it still works.</p>
+{% endblock %}
