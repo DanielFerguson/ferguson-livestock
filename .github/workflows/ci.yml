@@ -100,6 +100,9 @@ jobs:
               run: npm run build
 
             - name: Cargo test
+              env:
+                  # Debug builds of the async sweep and preflight tests exceed the Linux thread stack.
+                  RUST_MIN_STACK: '8388608'
               run: cargo test
 
     browser:
