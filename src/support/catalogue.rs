@@ -206,6 +206,7 @@ impl PublicPages {
         "/faq",
         "/our-story",
         "/privacy",
+        "/show-results",
     ];
 
     pub const NOINDEX: &'static [&'static str] = &["/order", "/thank-you"];

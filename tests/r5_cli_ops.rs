@@ -246,7 +246,7 @@ async fn prepare_rust_cutover_upgrades_php_schema_and_is_idempotent(app: Applica
     .update()
     .await?;
 
-    db::query!("DROP TABLE IF EXISTS webauthn_credentials, workflow_attributes, workflow_resumes, workflow_waits, workflow_steps, workflow_runs")
+    db::query!("DROP TABLE IF EXISTS awards, webauthn_credentials, workflow_attributes, workflow_resumes, workflow_waits, workflow_steps, workflow_runs")
         .statement()
         .await?;
     db::query!("DROP TABLE IF EXISTS job_batch_jobs, job_batches, failed_jobs, jobs, cache_locks, cache, sessions")
@@ -317,8 +317,9 @@ async fn prepare_rust_cutover_upgrades_php_schema_and_is_idempotent(app: Applica
     .unwrap_or(false);
     assert!(failed_jobs_has_job_id);
 
-    // Running migrate --force now applies only the pending forward migration without failing on existing tables.
+    // Pending migrations must apply without recreating existing tables.
     app.command("migrate --force").await.assert_successful();
+    app.assert_database_count("awards", 39).await;
 
     // Re-running cutover is a clean no-op.
     app.command("db:prepare-rust-cutover --force")

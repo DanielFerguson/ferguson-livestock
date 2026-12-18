@@ -25,7 +25,7 @@ export const BASE_URL = 'http://localhost:4100';
 export const MOCK_URL = 'http://127.0.0.1:4199';
 
 export const PUBLIC_PAGES = {
-    indexable: ['/', '/beef-boxes', '/contact', '/delivery', '/faq', '/our-story', '/privacy'],
+    indexable: ['/', '/beef-boxes', '/contact', '/delivery', '/faq', '/our-story', '/privacy', '/show-results'],
     noindex: ['/order', '/thank-you'],
 };
 

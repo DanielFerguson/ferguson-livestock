@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::config::shop::{self, ShopConfig};
-use crate::models::DropStatus;
+use crate::models::{Award, DropStatus};
 use crate::stock::snapshot::DropSnapshot;
 use crate::support::catalogue::{Catalogue, CatalogueEntry};
 use crate::support::faqs::Faqs;
@@ -20,6 +20,7 @@ use crate::support::fonts::FontAssets;
 use crate::support::melbourne;
 use crate::support::money;
 use crate::support::responsive_images::{ResponsiveImage, ResponsiveImages};
+use crate::support::show_results::ShowResults;
 use crate::support::structured_data::StructuredData;
 
 const VARIANT_NAMES: [&str; 8] = [
@@ -300,7 +301,16 @@ pub async fn home(
         StructuredData::home(&full_title, description),
     ));
 
-    let mut base = base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant"]);
+    let mut base = base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant", "caveat"]);
+    base["award_count"] = json!(Award::query().count().await?);
+    base["hovea"] = json!(
+        Award::query()
+            .filter(Award::animal.eq("Wattledene Hovea"))
+            .order_by(Award::year.desc())
+            .order_by(Award::id.desc())
+            .first()
+            .await?
+    );
     if let Some(obj) = base.as_object_mut() {
         obj.insert(
             "catalogue".to_owned(),
@@ -354,6 +364,27 @@ pub async fn beef_boxes(
     }
 
     Ok(view("pages.beef-boxes", base))
+}
+
+pub async fn show_results(
+    fonts: Inject<FontAssets>,
+    images: Inject<ResponsiveImages>,
+    request: Request,
+) -> laravel::Result<View> {
+    let title = "Murray Grey Show Results";
+    let description = "Meet our Murray Grey show team and explore Ferguson Livestock’s cattle, group and handler awards at Victorian agricultural shows.";
+    head::merge(with_structured_data(
+        page_head(&request, title, description),
+        StructuredData::web_page_with_type(
+            "/show-results",
+            &format!("{title} | {}", shop::NAME),
+            description,
+            "CollectionPage",
+        ),
+    ));
+    let mut base = base_layout_data(&request, &fonts, &images, &["source-sans", "cormorant", "caveat"]);
+    base["results"] = serde_json::to_value(ShowResults::load().await?)?;
+    Ok(view("pages.show-results", base))
 }
 
 pub async fn our_story(

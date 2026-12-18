@@ -15,6 +15,7 @@ pub mod meta;
 pub mod money;
 pub mod public_pages;
 pub mod responsive_images;
+pub mod show_results;
 pub mod sms_text;
 pub mod spreadsheet;
 pub mod stock_label;

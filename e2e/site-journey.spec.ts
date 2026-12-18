@@ -53,7 +53,7 @@ for (const path of [...PUBLIC_PAGES.indexable, ...PUBLIC_PAGES.noindex]) {
     });
 }
 
-for (const path of ['/', '/beef-boxes', '/order', '/thank-you', '/delivery', '/faq']) {
+for (const path of ['/', '/beef-boxes', '/order', '/thank-you', '/delivery', '/faq', '/show-results']) {
     test(`meets structural accessibility checks on ${path}`, async ({ page }) => {
         const errors = attachErrorTracker(page);
         await page.goto(path);
@@ -70,3 +70,26 @@ for (const path of ['/', '/beef-boxes', '/order', '/thank-you', '/delivery', '/f
         errors.assertNoErrors();
     });
 }
+
+test('opens the show team record from Hovea and expands all results on a phone', async ({ page }) => {
+    const errors = attachErrorTracker(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    const feature = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Meet Hovea.' }) });
+    await feature.getByRole('link', { name: /show results/ }).click();
+    await expect(page).toHaveURL(/\/show-results$/);
+    await expect(page.locator('#results details[open] summary')).toContainText('Ferguson Uno');
+    await page.getByRole('button', { name: 'Expand all results' }).click();
+    await expect(page.locator('#results li:visible')).toHaveCount(39);
+    await expect(page.getByText('Grand Champion Handler', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Collapse all results' }).click();
+    await expect(page.locator('#results details[open]')).toHaveCount(0);
+    await page.locator('summary').filter({ hasText: 'Ferguson Uno' }).click();
+    await expect(page.locator('#results li:visible')).toHaveCount(6);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    await expect(page.locator('#results details[open] summary')).toContainText('Ferguson Vaquero');
+    await page.getByRole('link', { name: 'Compare the boxes' }).click();
+    await expect(page).toHaveURL(/\/beef-boxes$/);
+    errors.assertNoErrors();
+});

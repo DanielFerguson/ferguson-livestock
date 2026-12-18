@@ -1,26 +1,41 @@
 {%- from "components.picture" import picture -%}
-{%- from "components.section-heading" import section_heading -%}
+{%- from "components.rosette" import rosette -%}
 
-<section class="bg-cream-dark py-16 lg:py-24">
-    <div class="mx-auto grid max-w-6xl items-center gap-12 px-6 lg:grid-cols-2 lg:gap-20">
-        {{ picture(
-            images,
-            "murray-grey",
-            alt="One of the Ferguson Livestock Murray Grey cattle",
-            sizes="(max-width: 1024px) 100vw, 50vw",
-            attrs={"class": "aspect-square w-full object-cover"}
-        ) }}
-
-        <div>
-            {% call section_heading(eyebrow="Why Murray Grey", attrs={"class": "mb-6"}) %}
-                Quiet cattle that suit our country.
-            {% endcall %}
-            <p class="text-lg leading-relaxed text-gray-700">
-                Murray Greys are calm to handle, do well on our Snake Valley country, and consistently produce tender, flavoursome beef. They’re the breed we’ve built our stud and beef herd around.
-            </p>
-            <a href="{{ url('/our-story') }}" class="mt-8 inline-block border-b-2 border-sage pb-1 font-semibold text-forest no-underline transition-colors hover:text-sage">
-                More on why we run Murray Greys <span aria-hidden="true">→</span>
-            </a>
+<section class="bg-cream-dark pt-10 pb-13 text-forest lg:py-20">
+    <div class="mx-auto grid max-w-xl items-center gap-9 px-6 lg:max-w-6xl lg:grid-cols-[1fr_1.016fr] lg:gap-24">
+        <figure class="bg-cream p-2 lg:p-2.5">
+            {{ picture(images, "murray-grey",
+                alt="Hovea, a Murray Grey cow, looking straight into the camera",
+                sizes="(max-width: 576px) 100vw, 480px",
+                attrs={"class": "aspect-[326/300] w-full object-cover lg:aspect-square"}
+            ) }}
+            <figcaption class="mt-2 text-center font-handwriting text-[22px]/7 text-sage lg:text-[26px]/[34px]">
+                Hovea at home, Snake Valley
+            </figcaption>
+        </figure>
+        <div class="flex min-w-0 flex-col items-start gap-6 lg:gap-[30px]">
+            <div class="space-y-3.5">
+                <p class="eyebrow text-sage">Why Murray Grey</p>
+                <h2 class="font-display text-[52px]/[54px] font-semibold tracking-tight lg:text-7xl">Meet Hovea.</h2>
+                <p class="text-lg/normal text-[#384438] lg:text-xl/normal">
+                    Hovea came in for a closer look. We love Murray Greys for their quiet nature. They’re easy to handle and do well on our Snake Valley pastures.
+                </p>
+            </div>
+            {% if hovea %}
+                <div class="flex w-full items-center gap-4 border-y border-forest/20 py-5 lg:gap-[22px] lg:py-6">
+                    {{ rosette() }}
+                    <div class="min-w-0 space-y-2 wrap-anywhere">
+                        <p class="eyebrow text-sage">{{ hovea.event }} {{ hovea.year }}</p>
+                        <h3 class="font-display text-[26px]/[1.04] font-semibold tracking-tight lg:text-[33px]">{{ hovea.title }}</h3>
+                        <p class="font-medium text-[#384438] lg:text-lg">{{ hovea.animal }}</p>
+                    </div>
+                </div>
+            {% endif %}
+            {% if award_count %}
+                <a href="{{ url('/show-results') }}" class="inline-flex items-center gap-3 border-b-2 border-sage pb-1 text-lg font-semibold no-underline hover:text-sage">
+                    See all {{ award_count }} show result{{ "s" if award_count != 1 }} <span aria-hidden="true">→</span>
+                </a>
+            {% endif %}
         </div>
     </div>
 </section>

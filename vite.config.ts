@@ -23,6 +23,7 @@ export default defineConfig({
                 'resources/css/admin.css',
                 'resources/js/drop-status.js',
                 'resources/js/order-form.js',
+                'resources/js/show-results.js',
                 'resources/js/app.tsx',
             ],
             assets: ['resources/images/generated/**'],

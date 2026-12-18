@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod awards;
 pub mod broadcast_dispatches;
 pub mod broadcast_previews;
 pub mod broadcast_tests;
@@ -116,6 +117,7 @@ pub fn routes(route: &mut Router) {
                     route.delete("/drops/{drop}/early-access", drop_early_access::destroy);
 
                     resource!(products);
+                    resource!(awards::{index, store, update, destroy});
 
                     resource!(orders);
                     route.post("/orders/bulk-fulfill", bulk_fulfillments::store);

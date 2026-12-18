@@ -19,6 +19,7 @@ import {
     ShoppingBag,
     Star,
     Sun,
+    Trophy,
     Users,
     Webhook,
     X,
@@ -108,6 +109,7 @@ export function AdminLayout({ title, subtitle, actions, children, fullWidth = fa
             items: [
                 { label: 'Drops', href: '/admin/drops', icon: CalendarDays },
                 { label: 'Products', href: '/admin/products', icon: Package },
+                { label: 'Awards', href: '/admin/awards', icon: Trophy },
                 { label: 'Orders', href: '/admin/orders', icon: ShoppingBag },
                 { label: 'Order feedback', href: '/admin/order-feedback', icon: Star },
             ],

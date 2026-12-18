@@ -1,3 +1,4 @@
+mod award;
 mod bundle;
 mod conversation_state;
 mod drop;
@@ -16,6 +17,7 @@ mod subscriber;
 mod user;
 mod webauthn_credential;
 
+pub use award::{Award, AwardCategory};
 pub use bundle::{Bundle, BundleFactory};
 pub use conversation_state::{ConversationFilter, ConversationState, ConversationStateFactory};
 pub use drop::{Drop, DropFactory, DropStatus, PreflightReport};

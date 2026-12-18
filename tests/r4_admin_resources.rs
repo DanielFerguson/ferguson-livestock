@@ -543,3 +543,93 @@ async fn broadcasts_subscribers_order_texts_and_stripe_events(app: Application) 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn awards_require_a_verified_admin(app: Application) -> laravel::Result<()> {
+    app.get("/admin/awards").await.assert_redirect_to("/admin/login");
+    app.post("/admin/awards").json(json!({})).await.assert_unauthorized();
+    let user = User::factory().create().await?;
+    app.post("/admin/awards")
+        .acting_as(&user)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    let admin = User::factory().admin().create().await?;
+    app.get("/admin/awards")
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/admin/auth/challenge");
+    Ok(())
+}
+
+#[laravel::test]
+async fn awards_validate_and_refresh_the_public_record(app: Application) -> laravel::Result<()> {
+    let (_, session) = login_verified_admin(&app).await?;
+    app.get("/admin/awards")
+        .with_cookies_from(&session)
+        .await
+        .assert_inertia()
+        .component("admin/Awards/Index")
+        .has("awards");
+    let mut award = json!({
+        "category": "animal",
+        "event": "Test Show",
+        "year": 2026,
+        "title": "Junior Champion",
+        "featured": true
+    });
+    app.post("/admin/awards")
+        .with_cookies_from(&session)
+        .json(award.clone())
+        .await
+        .assert_invalid(&["animal"]);
+    award["animal"] = json!("Wattledene Hovea");
+    app.get("/").await.assert_see("See all 39 show results");
+    app.get("/show-results").await.assert_dont_see("Test Show");
+
+    app.post("/admin/awards")
+        .with_cookies_from(&session)
+        .json(award.clone())
+        .await
+        .assert_redirect_to("/admin/awards");
+    app.get("/")
+        .await
+        .assert_see("See all 40 show results")
+        .assert_see("Test Show 2026");
+    app.get("/show-results")
+        .await
+        .assert_see("Test Show")
+        .assert_see("32 individual awards");
+
+    award["animal"] = json!("wattledene hovea");
+    app.post("/admin/awards")
+        .with_cookies_from(&session)
+        .json(award.clone())
+        .await
+        .assert_invalid(&["title"]);
+    let saved = app::models::Award::first_where(app::models::Award::event.eq("Test Show"))
+        .await?
+        .unwrap();
+    let url = format!("/admin/awards/{}", saved.id);
+    award["category"] = json!("group");
+    award["title"] = json!("Group of three");
+    app.patch(&url)
+        .with_cookies_from(&session)
+        .json(award)
+        .await
+        .assert_redirect_to("/admin/awards");
+    app.assert_database_has("awards", json!({"id":saved.id, "animal":null, "featured":false}))
+        .await;
+    app.get("/").await.assert_dont_see("Test Show 2026");
+    app.get("/show-results")
+        .await
+        .assert_see("Group of three")
+        .assert_see("five group awards");
+    app.delete(&url)
+        .with_cookies_from(&session)
+        .await
+        .assert_redirect_to("/admin/awards");
+    app.get("/show-results").await.assert_dont_see("Test Show");
+    app.get("/").await.assert_see("See all 39 show results");
+    Ok(())
+}

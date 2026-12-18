@@ -147,3 +147,32 @@ test('marks a paid order fulfilled', async ({ page }) => {
     const updated = queryOne<{ status: string }>(`SELECT status FROM orders WHERE id = ${orderId}`);
     expect(updated?.status).toBe('fulfilled');
 });
+
+test('publishes an award, corrects it and removes it from the public record', async ({ page }) => {
+    const errors = attachErrorTracker(page);
+    await signInAsAdmin(page);
+    await page.getByRole('link', { name: 'Awards', exact: true }).click();
+    await page.getByLabel('Animal name').fill('Ferguson Test');
+    await page.getByLabel('Show or event').fill('Test Show');
+    await page.getByLabel('Award title').fill('Champion Junior');
+    await page.getByLabel('Feature on the show results page').check();
+    await page.getByRole('button', { name: 'Publish award' }).click();
+    await expect(page.getByLabel('Award title')).toHaveValue('');
+    await expect(page.getByLabel('Show or event')).toHaveValue('Test Show');
+    await page.getByRole('searchbox', { name: 'Search awards' }).fill('Ferguson Test');
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByLabel('Award title').fill('Champion Senior');
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Champion Senior', { exact: true })).toBeVisible();
+    await page.goto('/show-results');
+    await expect(page.getByRole('heading', { name: 'Champion Senior', exact: true })).toBeVisible();
+    await page.goto('/admin/awards');
+    await page.getByRole('searchbox', { name: 'Search awards' }).fill('Ferguson Test');
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await page.getByRole('button', { name: 'Delete award' }).click();
+    await expect(page.getByText('No awards found.')).toBeVisible();
+    await page.goto('/show-results');
+    await expect(page.locator('#results')).not.toContainText('Ferguson Test');
+    errors.assertNoErrors();
+});

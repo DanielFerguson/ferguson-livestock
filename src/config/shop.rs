@@ -72,6 +72,10 @@ pub const PRIMARY_NAV: &[NavLink] = &[
 
 pub const INFORMATION_NAV: &[NavLink] = &[
     NavLink {
+        label: "Show results",
+        path: "/show-results",
+    },
+    NavLink {
         label: "Privacy",
         path: "/privacy",
     },

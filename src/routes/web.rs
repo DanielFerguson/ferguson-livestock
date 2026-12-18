@@ -10,6 +10,7 @@ pub fn routes(route: &mut Router) {
         route.get("/", pages::home);
         route.get("/beef-boxes", pages::beef_boxes);
         route.get("/our-story", pages::our_story);
+        route.get("/show-results", pages::show_results);
         route.get("/delivery", pages::delivery);
         route.get("/faq", pages::faq);
         route.get("/contact", pages::contact);

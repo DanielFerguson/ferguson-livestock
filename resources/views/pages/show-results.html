@@ -1,0 +1,105 @@
+{%- extends "layouts.app" -%}
+{%- from "components.button" import button -%}
+{%- from "components.picture" import picture -%}
+{%- from "components.rosette" import rosette -%}
+
+{%- macro number(n) -%}
+    {{ ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"][n] if n < 10 else n }}
+{%- endmacro -%}
+
+{%- block content -%}
+    <section class="mx-auto grid max-w-xl items-center gap-7 px-6 pt-10 pb-8 text-forest lg:max-w-6xl lg:grid-cols-[1.048fr_1fr] lg:gap-20 lg:py-[68px]">
+        <div class="space-y-3.5 lg:space-y-5">
+            <p class="eyebrow text-sage"><a href="{{ url('/our-story') }}" class="hover:underline">Our story</a>{% if results.years %} / {{ results.years }}{% endif %}</p>
+            <h1 class="font-display text-[clamp(2.5rem,12.5vw,3.5rem)]/tight font-semibold tracking-tight lg:text-7xl">In the show ring.</h1>
+            <p class="text-lg/normal text-[#384438] lg:text-xl/normal">Tahlia started showing cattle in high school. Now we take our Murray Greys to eight to ten shows most years, from Ballarat to the Melbourne Royal.</p>
+        </div>
+        {{ picture(images, "daniel-with-cattle",
+            alt="Dan sitting in the straw with a Murray Grey at a show",
+            sizes="(max-width: 576px) 100vw, 500px",
+            priority=true,
+            attrs={"class": "aspect-[342/230] w-full object-cover object-[50%_24%] lg:aspect-[500/355]"}
+        ) }}
+    </section>
+
+    {% if results.highlights %}
+        <section aria-label="Show highlights" class="bg-forest text-cream">
+            <div class="mx-auto flex max-w-xl flex-col justify-center divide-y divide-cream/25 px-6 py-1.5 lg:max-w-6xl lg:flex-row lg:divide-x lg:divide-y-0 lg:py-[46px]">
+                {% for highlight in results.highlights %}
+                    <div class="flex min-w-0 items-center gap-4 py-6 wrap-anywhere lg:w-1/2 lg:gap-6 lg:py-0 lg:pr-12 lg:last:pr-0 lg:not-first:pl-12">
+                        {{ rosette(true) }}
+                        <div class="min-w-0 space-y-1 lg:space-y-1.5">
+                            <p class="eyebrow text-warm">{{ highlight.event }} {{ highlight.years|join(" and ") }}</p>
+                            <h2 class="font-display text-[25px]/[1.15] font-semibold tracking-tight lg:text-[34px]">{{ highlight.title }}</h2>
+                            <p class="text-[17px]/6 font-medium lg:text-[19px]">{{ highlight.animal }}</p>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+
+    <section class="mx-auto grid max-w-xl items-start gap-7 px-6 py-12 text-forest lg:max-w-6xl lg:grid-cols-[20rem_minmax(0,1fr)] lg:gap-[68px] lg:py-[88px]" aria-labelledby="results-heading">
+        <div class="space-y-[18px] lg:sticky lg:top-28">
+            <div>
+                {% if results.total %}<p class="eyebrow mb-2 text-sage">{{ results.total }} result{{ "s" if results.total != 1 }} / {{ results.years }}</p>{% endif %}
+                <h2 id="results-heading" class="font-display text-[43px]/[1.08] font-semibold tracking-tight lg:text-[52px]">Show results</h2>
+            </div>
+            {% if results.total %}
+                <p class="text-lg/normal text-[#384438]">
+                    {% if results.individual %}{{ number(results.animals)|capitalize }} of our Murray Greys earned {{ number(results.individual) }} individual award{{ "s" if results.individual != 1 }}.{% endif %}
+                    {% if results.groups or results.handlers %}We won {{ number(results.groups) }} group award{{ "s" if results.groups != 1 }} and {{ number(results.handlers) }} for handling.{% endif %}
+                </p>
+                <p class="text-[17px]/[25px] text-sage">In an interbreed class, our Murray Greys compete against cattle of other breeds.</p>
+                <button type="button" hidden data-toggle-results aria-controls="results" class="min-h-11 cursor-pointer border-b-2 border-sage text-[17px] font-semibold hover:text-sage">
+                    <span>Expand all results</span> <span class="ml-2" aria-hidden="true">+</span>
+                </button>
+            {% else %}
+                <p>We’ll share our next show results here.</p>
+            {% endif %}
+            <figure class="hidden pt-5 lg:block">
+                {{ picture(images, "hero-cattle", alt="Our Murray Greys together at the fence", sizes="320px", attrs={"class": "w-full"}) }}
+                <figcaption class="mt-2 text-center font-handwriting text-2xl text-sage">Back home in Snake Valley</figcaption>
+            </figure>
+        </div>
+        {% if results.sections %}
+            <div id="results" class="border-b border-forest/20 wrap-anywhere">
+                {% for section in results.sections %}
+                    <details class="group border-t border-forest/20 open:border-sage" {% if loop.first %}open{% endif %} {% if results.highlights and section.name == results.highlights[0].animal %}data-highlight{% endif %}>
+                        <summary class="flex cursor-pointer list-none items-center gap-4 py-[18px] hover:text-sage lg:gap-12 lg:py-[22px] [&::-webkit-details-marker]:hidden">
+                            <span class="flex min-w-0 grow flex-col gap-1 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+                                <span class="font-display text-[27px]/[1.15] font-semibold tracking-tight lg:text-[34px]">{{ section.name }}</span>
+                                <span class="shrink-0 font-medium text-sage lg:text-[17px]">{{ section.awards|length }} award{{ "s" if section.awards|length != 1 }}</span>
+                            </span>
+                            <svg class="size-5 shrink-0 lg:size-[22px]" aria-hidden="true" viewBox="0 0 22 22" stroke="currentColor" stroke-width="1.7">
+                                <path d="M2 11H20"/><path class="group-open:hidden" d="M11 2V20"/>
+                            </svg>
+                        </summary>
+                        <ul class="divide-y divide-forest/10 pb-3 lg:pb-4">
+                            {% for award in section.awards %}
+                                <li class="flex flex-col gap-1 py-3 lg:grid lg:grid-cols-[4rem_34%_1fr] lg:items-center lg:gap-0 lg:py-[13px] lg:text-[17px]/6">
+                                    <span class="font-medium text-sage lg:contents">
+                                        <span class="lg:order-2 lg:pr-4 lg:font-normal lg:text-[#384438]">{{ award.event }}</span>
+                                        <span class="lg:order-1 lg:font-semibold">{{ award.year }}</span>
+                                    </span>
+                                    <span class="text-lg/6 font-semibold lg:order-3 lg:text-[17px]">{{ award.title }}</span>
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    </details>
+                {% endfor %}
+            </div>
+            {{ vite("resources/js/show-results.js") }}
+        {% endif %}
+    </section>
+
+    <section class="bg-cream-dark py-9 lg:py-13">
+        <div class="mx-auto flex max-w-xl flex-col items-start justify-between gap-6 px-6 lg:max-w-6xl lg:flex-row lg:items-center">
+            <div>
+                <p class="eyebrow mb-2 text-sage">From our farm</p>
+                <h2 class="font-display text-[34px]/[1.1] font-semibold tracking-tight text-balance text-forest lg:text-[44px]">Beef boxes from Snake Valley</h2>
+            </div>
+            {% call button(href=url("/beef-boxes")) %}Compare the boxes{% endcall %}
+        </div>
+    </section>
+{%- endblock -%}

@@ -36,6 +36,7 @@ fn register_storefront_web(route: &mut Router) {
     route.get("/", pages::home);
     route.get("/beef-boxes", pages::beef_boxes);
     route.get("/our-story", pages::our_story);
+    route.get("/show-results", pages::show_results);
     route.get("/delivery", pages::delivery);
     route.get("/faq", pages::faq);
     route.get("/contact", pages::contact);
@@ -92,13 +93,15 @@ fn storefront_app() -> Application {
         .create()
 }
 
-fn production_storefront_app() -> Application {
+fn production_storefront_app(database: &str) -> Application {
     let test_database_url = std::env::var("TEST_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .ok()
         .filter(|url| !url.trim().is_empty())
         .unwrap_or_else(|| "postgres://root@127.0.0.1:5432/ferguson_livestock_testing".to_owned());
 
+    let mut test_database_url = url::Url::parse(&test_database_url).unwrap();
+    test_database_url.set_path(database);
     app::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs([
@@ -163,6 +166,20 @@ async fn marketing_pages_render_with_seo_images_and_security_headers(app: Applic
     }
 
     let home = app.get("/").await;
+    home.assert_see("Meet Hovea.")
+        .assert_see("Reserve Champion Senior Interbreed Female")
+        .assert_see("See all 39 show results");
+    let results = app.get("/show-results").await;
+    results
+        .assert_ok()
+        .assert_see("In the show ring.")
+        .assert_see("39 results / 2023–2026")
+        .assert_see("Clunes Show 2025 and 2026")
+        .assert_see("Supreme Interbreed Exhibit")
+        .assert_see("14 awards")
+        .assert_see("Group awards")
+        .assert_see("Handler awards")
+        .assert_see("Grand Champion Handler");
     home.assert_head()
         .title("Murray Grey Beef Boxes Ballarat | Ferguson Livestock")
         .meta("description", shop::BRAND_SHORT_DESCRIPTION)
@@ -254,14 +271,24 @@ async fn marketing_pages_render_with_seo_images_and_security_headers(app: Applic
     Ok(())
 }
 
-#[laravel::test(app = production_storefront_app)]
-async fn production_only_sends_noindex_header_on_private_routes(app: Application) -> laravel::Result<()> {
+#[laravel::test]
+async fn production_only_sends_noindex_header_on_private_routes(_app: Application) -> laravel::Result<()> {
+    // Production mode cannot run refresh_database, so reuse this test's migrated copy.
+    let database = laravel::db::query!("SELECT current_database()")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    let app = production_storefront_app(&database);
     let home = app.get("/").await;
     home.assert_ok();
     assert!(
         home.header("x-robots-tag").is_none(),
         "public page should not emit X-Robots-Tag in production"
     );
+
+    let results = app.get("/show-results").await;
+    results.assert_ok();
+    assert!(results.header("x-robots-tag").is_none());
 
     let order = app.get("/order").await;
     order.assert_ok();
@@ -285,6 +312,7 @@ async fn sitemaps_return_xml_with_all_public_urls(app: Application) -> laravel::
         "/",
         "/beef-boxes",
         "/our-story",
+        "/show-results",
         "/delivery",
         "/faq",
         "/contact",
